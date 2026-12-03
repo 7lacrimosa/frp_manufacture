@@ -1,0 +1,292 @@
+/* ===== Parametreler sayfası ===== */
+(window.Pages || (window.Pages = {})).parametreler = (el) => {
+  const P = S.params;
+  const save = debounce(async () => { await saveParams(); $('#firma-adi').textContent = P.genel.firma || ''; flash(); }, 250);
+  const flash = () => { const s = $('#save-state'); if (s) { s.textContent = 'Kaydedildi ✓'; s.classList.add('ok'); clearTimeout(flash.t); flash.t = setTimeout(() => { s.textContent = 'Değişiklikler otomatik kaydedilir'; s.classList.remove('ok'); }, 1500); } };
+
+  const missingPrice = P.malzemeler.filter(m => !num(m.fiyat)).length;
+
+  el.innerHTML = pageHead('Parametreler', 'Tüm hesaplarda kullanılan sabitler, listeler ve birim fiyatlar', `<span id="save-state" class="save-state">Değişiklikler otomatik kaydedilir</span>`) + `
+  <div class="tabs" id="ptabs">
+    <button data-t="genel" class="on">Genel</button>
+    <button data-t="pb">Para birimleri</button>
+    <button data-t="malz">Hammaddeler</button>
+    <button data-t="tezgah">CNC tezgahları</button>
+    <button data-t="pers">Personel</button>
+    <button data-t="liste">İşlem listeleri</button>
+    <button data-t="veri">Veri / Yedek</button>
+  </div>
+
+  <section class="card tab" data-tab="genel">
+    <h2>Genel ayarlar</h2>
+    <div class="form-grid">
+      <label>Firma adı<input data-f="firma"></label>
+      <label>Varsayılan işçilik saat ücreti<span class="inp-btn"><input type="number" step="any" data-f="iscilikUcreti"><select data-f="iscilikPB" class="pb-sel" style="width:90px"></select></span><small>Personele özel ücret yoksa kullanılır</small></label>
+      <label>Varsayılan fire oranı (%)<input type="number" step="any" data-f="fireOrani"><small>Elyaf/jelkot kesim ve taşma payı</small></label>
+      <label>Yedek reçine / elyaf oranı<input type="number" step="any" data-f="recineOrani"><small>Yöntemde ve elyafta oran yoksa kullanılır</small></label>
+      <label>Katalizör oranı (reçinenin %'si)<input type="number" step="any" data-f="katalizorOrani"></label>
+      <label>Jelkot sarfiyatı (g/m²)<input type="number" step="any" data-f="jelkotGm2"></label>
+    </div>
+    <p class="hint">Bu değerler parça kartında ayrıca belirtilmediği sürece varsayılan olarak kullanılır.</p>
+  </section>
+
+  <section class="card tab hidden" data-tab="pb">
+    <h2>Para birimleri ve kurlar</h2>
+    <div id="pb-warn"></div>
+    <div class="form-grid">
+      <label>Temel para birimi<select id="temel-pb"></select><small>Tüm maliyetler içeride bu birimde toplanır</small></label>
+      <label>Gösterim para birimi<select id="gos-pb"></select><small>Ekranda ve raporlarda gösterilecek birim (sol menüden de değiştirilebilir)</small></label>
+    </div>
+    <p class="hint"><b>Kur</b>: 1 birim dövizin kaç temel para birimi ettiği (ör. 1 EUR = 48,50 TRY). Kurlar elle girilir; kuru güncellediğinizde tüm maliyetler yeni kurla hesaplanır.</p>
+    <div id="ed-pb"></div>
+  </section>
+
+  <section class="card tab hidden" data-tab="malz">
+    <h2>Hammaddeler ve birim fiyatlar</h2>
+    ${missingPrice ? `<div class="warn">${missingPrice} malzemenin birim fiyatı girilmemiş — maliyet raporları eksik çıkar.</div>` : ''}
+    <p class="hint">Parça yüzey alanından otomatik hesap için: <b>Alan ağırlığı</b> (g/m²) elyafta m² → kg dönüşümü, core'da ağırlık için; <b>Yoğunluk</b> (g/cm³) laminat kalınlığı hesabı için (cam ≈ 2,55 · karbon ≈ 1,78 · reçine ≈ 1,1–1,2);
+    <b>Reçine oranı</b> elyafın el yatırmasında ihtiyaç duyduğu reçine/elyaf ağırlık oranıdır (mat ≈ 2,3 · dokuma ≈ 1,0). <b>Kalınlık</b> sadece core gibi sabit kalınlıklı malzemelerde girilir; elyafta boş bırakılırsa otomatik hesaplanır. Fiyat, seçilen birim başınadır.</p>
+    <div id="ed-malz"></div>
+  </section>
+
+  <section class="card tab hidden" data-tab="tezgah">
+    <h2>CNC tezgahları</h2>
+    <p class="hint">Saat ücreti; enerji, amortisman, takım ve operatör dahil tezgah saat maliyetidir.</p>
+    <div id="ed-tezgah"></div>
+  </section>
+
+  <section class="card tab hidden" data-tab="pers">
+    <h2>Personel</h2>
+    <div id="ed-pers"></div>
+  </section>
+
+  <section class="card tab hidden" data-tab="liste">
+    <div class="cols3">
+      <div><h2>CNC işlem türleri</h2><div id="ed-cnc"></div></div>
+      <div><h2>Kalıp el işçiliği türleri</h2><div id="ed-el"></div></div>
+      <div><h2>Üretim yöntemleri</h2><p class="hint">Reçine/elyaf oranı girilen yöntemlerde (infüzyon, RTM…) bu oran tüm elyaflara uygulanır; boş bırakılırsa (el yatırması) her elyafın kendi oranı kullanılır.</p><div id="ed-yon"></div></div>
+    </div>
+  </section>
+
+  <section class="card tab hidden" data-tab="veri">
+    <h2>Veri yönetimi</h2>
+    <div class="stat-row">
+      <div class="stat"><b>${S.projects.length}</b><span>Proje</span></div>
+      <div class="stat"><b>${S.parts.length}</b><span>Parça</span></div>
+      <div class="stat"><b>${S.molds.length}</b><span>Kalıp</span></div>
+      <div class="stat"><b>${S.prods.length}</b><span>Üretim kaydı</span></div>
+    </div>
+    <div class="btn-row">
+      <button class="btn primary" id="b-yedek">⬇ Yedek al (JSON)</button>
+      <label class="btn"><input type="file" id="f-yedek" accept=".json" hidden>⬆ Yedekten geri yükle</label>
+      <button class="btn" id="b-ornek">Örnek veri yükle</button>
+      <button class="btn danger" id="b-sil">Tüm veriyi sil</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="c-stp" checked> Yedeğe STP dosyalarını da ekle (dosya boyutu büyür)</label>
+    <p class="hint">Veriler bu tarayıcının yerel veritabanında tutulur. Başka bilgisayara taşımak veya güvenceye almak için düzenli yedek alın. Geri yükleme mevcut verinin yerine geçer.</p>
+  </section>`;
+
+  // sekmeler
+  $('#ptabs').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    $$('#ptabs button').forEach(x => x.classList.toggle('on', x === b));
+    $$('.tab', el).forEach(s => s.classList.toggle('hidden', s.dataset.tab !== b.dataset.t));
+    S.ui.paramTab = b.dataset.t;
+  };
+  if (S.ui.paramTab) $(`#ptabs [data-t="${S.ui.paramTab}"]`)?.click();
+
+  const fillPbSelects = () => {
+    $$('.pb-sel', el).forEach(s => { s.innerHTML = optsStr(curList().map(c => c.kod), P.genel[s.dataset.f]); });
+    $('#temel-pb').innerHTML = optsStr(curList().map(c => c.kod), baseCode());
+    $('#gos-pb').innerHTML = optsStr(curList().map(c => c.kod), dispCode());
+    const miss = missingRates();
+    $('#pb-warn').innerHTML = miss.length ? `<div class="warn">Kullanımda olan ancak kuru girilmemiş para birimleri: <b>${esc(miss.join(', '))}</b> — bu birimlerdeki tutarlar 0 hesaplanır.</div>` : '';
+  };
+  fillPbSelects();
+  bindForm($('[data-tab="genel"]', el), P.genel, save);
+  $('#gos-pb').onchange = e => { P.genel.gosterimPB = e.target.value; save(); syncCurSwitch(); eds.forEach(x => x.render()); };
+  $('#temel-pb').onchange = e => {
+    const nb = e.target.value, f = rateOf(nb), ob = baseCode();
+    if (!f) { toast(nb + ' için önce kur girin', 'err'); e.target.value = ob; return; }
+    // kurları yeni temel birime göre yeniden hesapla
+    curList().forEach(c => { const old = c.kod === ob ? 1 : num(c.kur); c.kur = c.kod === nb ? 1 : (old ? +(old / f).toFixed(6) : ''); });
+    P.genel.temelPB = nb; save(); pbEd.render(); fillPbSelects(); syncCurSwitch(); eds.forEach(x => x.render());
+  };
+
+  const pbField = { key: 'pb', label: 'Para b.', type: 'select', options: () => curOpts(), w: '84px' };
+  const eds = [];
+  const pbEd = rowEditor($('#ed-pb'), {
+    rows: P.dovizler, addLabel: 'Para birimi ekle',
+    onChange: () => { save(); fillPbSelects(); eds.forEach(x => x.render()); syncCurSwitch(); },
+    newRow: () => ({ id: uid(), kod: '', sembol: '', kur: '', tarih: today() }),
+    fields: [
+      { key: 'kod', label: 'Kod', w: '90px', ph: 'GBP' },
+      { key: 'sembol', label: 'Sembol', w: '80px', ph: '£' },
+      { key: 'kur', label: 'Kur (temel birim)', type: 'number' },
+      { key: 'acik', label: 'Anlamı', type: 'calc', calc: r => r.kod === baseCode() ? 'Temel birim' : (num(r.kur) ? `1 ${esc(r.kod)} = ${fmt(r.kur, 4)} ${esc(baseCode())}` : '<span class="neg">kur girilmedi</span>') },
+      { key: 'tarih', label: 'Kur tarihi', type: 'date', w: '150px' }
+    ]
+  });
+
+  eds.push(rowEditor($('#ed-malz'), {
+    rows: P.malzemeler, onChange: save, addLabel: 'Hammadde ekle',
+    newRow: () => ({ id: uid(), ad: '', tur: 'Elyaf', birim: 'kg', fiyat: 0, pb: baseCode(), alanAgirligi: '', kalinlik: '' }),
+    fields: [
+      { key: 'ad', label: 'Malzeme adı', w: '28%' },
+      { key: 'tur', label: 'Tür', type: 'select', options: MALZEME_TURLERI },
+      { key: 'birim', label: 'Birim', type: 'select', options: BIRIMLER, w: '80px' },
+      { key: 'fiyat', label: 'Birim fiyat', type: 'number' },
+      pbField,
+      { key: 'gos', label: 'Gösterim', type: 'calc', calc: r => money(toBase(r.fiyat, r.pb)) },
+      { key: 'alanAgirligi', label: 'Alan ağ. (g/m²)', type: 'number' },
+      { key: 'yogunluk', label: 'Yoğunluk (g/cm³)', type: 'number' },
+      { key: 'recineOrani', label: 'Reçine oranı', type: 'number' },
+      { key: 'kalinlik', label: 'Kalınlık (mm/kat)', type: 'number', ph: 'otomatik' },
+      { key: 'tedarikci', label: 'Tedarikçi' }
+    ]
+  }));
+  eds.push(rowEditor($('#ed-tezgah'), {
+    rows: P.tezgahlar, onChange: save, addLabel: 'Tezgah ekle', newRow: () => ({ id: uid(), ad: '', saatUcreti: 0, pb: baseCode(), not: '' }),
+    fields: [{ key: 'ad', label: 'Tezgah', w: '35%' }, { key: 'saatUcreti', label: 'Saat ücreti', type: 'number' }, pbField, { key: 'gos', label: 'Gösterim', type: 'calc', calc: r => money(toBase(r.saatUcreti, r.pb)) }, { key: 'not', label: 'Not' }]
+  }));
+  eds.push(rowEditor($('#ed-pers'), {
+    rows: P.personel, onChange: save, addLabel: 'Personel ekle', newRow: () => ({ id: uid(), ad: '', gorev: '', saatUcreti: '', pb: baseCode() }),
+    fields: [{ key: 'ad', label: 'Ad soyad', w: '35%' }, { key: 'gorev', label: 'Görev' }, { key: 'saatUcreti', label: 'Saat ücreti', type: 'number', ph: 'varsayılan' }, pbField, { key: 'gos', label: 'Gösterim', type: 'calc', calc: r => num(r.saatUcreti) ? money(toBase(r.saatUcreti, r.pb)) : '—' }]
+  }));
+  const simple = (id, rows, label) => rowEditor($(id), { rows, onChange: save, addLabel: label, newRow: () => ({ id: uid(), ad: '' }), fields: [{ key: 'ad', label: 'Ad' }] });
+  simple('#ed-cnc', P.cncIslemleri, 'İşlem ekle');
+  simple('#ed-el', P.elIscilikTurleri, 'Tür ekle');
+  rowEditor($('#ed-yon'), {
+    rows: P.yontemler, onChange: save, addLabel: 'Yöntem ekle', newRow: () => ({ id: uid(), ad: '', recineOrani: '' }),
+    fields: [{ key: 'ad', label: 'Ad' }, { key: 'recineOrani', label: 'Reçine/elyaf', type: 'number', ph: 'elyafa göre', w: '110px' }]
+  });
+
+  // yedek
+  $('#b-yedek').onclick = async () => {
+    const data = { app: 'frp-takip', surum: 2, tarih: new Date().toISOString(), params: S.params, projects: S.projects, parts: S.parts, molds: S.molds, prods: S.prods, files: [] };
+    if ($('#c-stp').checked) {
+      const files = await DB.getAll('files');
+      data.files = files.map(f => ({ ...f, data: abToB64(f.data) }));
+    }
+    download(`frp-takip-yedek-${today()}.json`, JSON.stringify(data), 'application/json');
+    toast('Yedek dosyası indirildi');
+  };
+  $('#f-yedek').onchange = async e => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (data.app !== 'frp-takip') throw new Error('Bu dosya FRP Takip yedeği değil');
+      if (!(await confirmBox('Mevcut tüm veriler silinip yedekteki veriler yüklenecek. Devam edilsin mi?'))) return;
+      for (const s of DB.STORES) await DB.clear(s);
+      await DB.put('params', data.params);
+      for (const p of data.projects || []) await DB.put('projects', p);
+      for (const p of data.parts || []) await DB.put('parts', p);
+      for (const m of data.molds || []) await DB.put('molds', m);
+      for (const p of data.prods || []) await DB.put('productions', p);
+      for (const f of data.files || []) await DB.put('files', { ...f, data: b64ToAb(f.data) });
+      await loadState(); toast('Yedek geri yüklendi', 'ok'); route();
+    } catch (err) { toast('Geri yükleme başarısız: ' + err.message, 'err'); }
+  };
+  $('#b-ornek').onclick = async () => {
+    if (S.prods.length && !(await confirmBox('Örnek veriler mevcut verilerin yanına eklenecek. Devam edilsin mi?'))) return;
+    await loadDemo(); toast('Örnek veriler yüklendi', 'ok'); location.hash = '#rapor';
+  };
+  $('#b-sil').onclick = async () => {
+    if (!(await confirmBox('Tüm projeler, parçalar, kalıplar, üretim kayıtları, STP dosyaları ve parametreler kalıcı olarak silinecek. Bu işlem geri alınamaz. Emin misiniz?'))) return;
+    for (const s of DB.STORES) await DB.clear(s);
+    await loadState(); toast('Tüm veriler silindi'); route();
+  };
+};
+
+function abToB64(ab) {
+  const u = new Uint8Array(ab); let s = '';
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function b64ToAb(b) { const s = atob(b); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; }
+
+/** Deneme amaçlı örnek veri (fiyatlar örnektir) */
+async function loadDemo() {
+  const P = S.params;
+  const find = ad => P.malzemeler.find(m => m.ad === ad);
+  // örnek kurlar (gerçek kur değildir)
+  P.dovizler.forEach(c => { if (c.kod === 'EUR' && !num(c.kur)) { c.kur = 48; c.tarih = today(); } if (c.kod === 'USD' && !num(c.kur)) { c.kur = 42; c.tarih = today(); } });
+  // [fiyat, para birimi]
+  const prices = { 'Cam elyaf mat CSM 300': [95], 'Cam elyaf mat CSM 450': [92], 'Woven roving 600': [110], 'Biaxial ±45° 800': [3.4, 'EUR'], 'Karbon twill 200': [30, 'EUR'], 'Polyester reçine': [135], 'Vinilester reçine': [5, 'EUR'], 'Epoksi reçine': [13, 'EUR'], 'Jelkot': [210], 'MEKP katalizör': [380], 'PVC köpük 10 mm': [19, 'EUR'], 'Kalıp ayırıcı': [1100], 'Vakum torbası filmi': [45], 'Peel ply': [60],
+    'MDF levha 18 mm': [420], 'MDF levha 30 mm': [690], 'Tooling board': [10, 'EUR'], 'MDF tutkalı': [160], 'Model astarı / dolgu': [520], 'Kalıp jelkotu (tooling gelcoat)': [9, 'EUR'], 'Kalıp reçinesi': [7, 'EUR'], 'Kalıp cam elyafı': [100], 'Kalıp ayırıcı / wax': [1200], 'Çelik konstrüksiyon': [65] };
+  P.malzemeler.forEach(m => { const x = prices[m.ad]; if (!num(m.fiyat) && x) { m.fiyat = x[0]; m.pb = x[1] || 'TRY'; } });
+  if (!num(P.genel.iscilikUcreti)) P.genel.iscilikUcreti = 250;
+  P.tezgahlar.forEach((t, i) => { if (!num(t.saatUcreti)) { t.saatUcreti = i ? 900 : 35; t.pb = i ? 'TRY' : 'EUR'; } });
+  if (!P.personel.length) P.personel.push(
+    { id: uid(), ad: 'Ahmet Usta', gorev: 'Laminasyon', saatUcreti: 280 },
+    { id: uid(), ad: 'Mehmet Y.', gorev: 'Laminasyon', saatUcreti: 240 },
+    { id: uid(), ad: 'Ayşe K.', gorev: 'Kalıp hazırlık', saatUcreti: 260 },
+    { id: uid(), ad: 'Can D.', gorev: 'CNC operatörü', saatUcreti: 300 });
+  if (!P.genel.firma) P.genel.firma = 'Örnek Kompozit A.Ş.';
+  await saveParams();
+  const id = n => find(n)?.id;
+  const yon = n => P.yontemler.find(y => y.ad === n)?.id;
+  const d0 = n => { const x = new Date(); x.setDate(x.getDate() - n); return localDate(x); };
+  const prA = { id: uid(), kod: 'PRJ-2026-01', ad: 'İş makinesi kaporta seti', durum: 'Aktif', baslangic: d0(75), termin: d0(-30), butce: 60000, butcePB: 'EUR', hedefler: {}, not: '' };
+  const prB = { id: uid(), kod: 'PRJ-2026-02', ad: 'Tekne iç donanım panelleri', durum: 'Aktif', baslangic: d0(55), termin: d0(-60), butce: 1500000, butcePB: 'TRY', hedefler: {}, not: '' };
+  for (const x of [prA, prB]) { S.projects.push(x); await saveProject(x); }
+  const pA = { id: uid(), projeId: prA.id, kod: 'KP-101', ad: 'Motor kaputu', yontemId: yon('El yatırması'), alan: 2.4, fire: '', recineId: id('Polyester reçine'), recineOrani: '', hedefKg: 14, katalizorId: id('MEKP katalizör'), katalizorOrani: 1.5, jelkotId: id('Jelkot'), jelkotGm2: 550, sure: 3.5,
+    katmanlar: [
+      { id: uid(), malzemeId: id('Cam elyaf mat CSM 300'), kat: 1, aci: 'Rastgele (mat)', kapsam: 100, not: 'Jelkot arkası' },
+      { id: uid(), malzemeId: id('Cam elyaf mat CSM 450'), kat: 2, aci: 'Rastgele (mat)', kapsam: 100, not: '' },
+      { id: uid(), malzemeId: id('Woven roving 600'), kat: 1, aci: '0/90°', kapsam: 100, not: '' },
+      { id: uid(), malzemeId: id('Cam elyaf mat CSM 450'), kat: 1, aci: 'Rastgele (mat)', kapsam: 30, not: 'Bağlantı bölgeleri takviye' }],
+    sarf: [], not: '' };
+  const pB = { id: uid(), projeId: prB.id, kod: 'KP-205', ad: 'Sandviç panel', yontemId: yon('Vakum infüzyon'), alan: 1.6, fire: 8, recineId: id('Vinilester reçine'), recineOrani: '', hedefKg: 10, katalizorId: id('MEKP katalizör'), katalizorOrani: 1.2, jelkotId: id('Jelkot'), jelkotGm2: 500, sure: 5,
+    katmanlar: [
+      { id: uid(), malzemeId: id('Biaxial ±45° 800'), kat: 2, aci: '±45°', kapsam: 100, not: 'Dış deri' },
+      { id: uid(), malzemeId: id('PVC köpük 10 mm'), kat: 1, aci: '', kapsam: 100, not: 'Core' },
+      { id: uid(), malzemeId: id('Biaxial ±45° 800'), kat: 2, aci: '±45°', kapsam: 100, not: 'İç deri' }],
+    sarf: [{ id: uid(), malzemeId: id('Vakum torbası filmi'), miktar: 2.2 }, { id: uid(), malzemeId: id('Peel ply'), miktar: 1.8 }], not: '' };
+  for (const p of [pA, pB]) { S.parts.push(p); await savePart(p); }
+  prA.hedefler[pA.id] = 80; prB.hedefler[pB.id] = 40;
+  await saveProject(prA); await saveProject(prB);
+  const ops = P.cncIslemleri, el = P.elIscilikTurleri, t = P.tezgahlar, pr = P.personel;
+  const d = n => { const x = new Date(); x.setDate(x.getDate() - n); return localDate(x); };
+  // KL-101: MDF model işlenip FRP kalıp alınmış
+  const kA = { id: uid(), kod: 'KL-101', ad: 'Kaput kalıbı', parcaId: pA.id, projeId: prA.id, tip: 'model-frp', durum: 'Kullanımda', malzemeTanim: 'MDF model + CTP kalıp', baslangic: d(70), omur: 300, not: '',
+    cnc: [
+      { id: uid(), asama: 'model', tarih: d(70), tezgahId: t[0].id, islemId: ops[0].id, takim: 'Ø20 düz freze', sure: 7, personelId: pr[3].id, not: '' },
+      { id: uid(), asama: 'model', tarih: d(69), tezgahId: t[0].id, islemId: ops[2].id, takim: 'Ø10 küresel', sure: 9, personelId: pr[3].id, not: '' },
+      { id: uid(), asama: 'kalip', tarih: d(60), tezgahId: t[1].id, islemId: ops[3].id, takim: 'Ø6 düz', sure: 2, personelId: pr[3].id, not: 'Kalıp flanş kesimi' }],
+    el: [
+      { id: uid(), asama: 'model', tarih: d(67), personelId: pr[2].id, turId: el[1].id, sure: 8, not: '' },
+      { id: uid(), asama: 'model', tarih: d(66), personelId: pr[2].id, turId: el[2].id, sure: 6, not: '' },
+      { id: uid(), asama: 'model', tarih: d(65), personelId: pr[2].id, turId: el[3].id, sure: 6, not: '' },
+      { id: uid(), asama: 'kalip', tarih: d(63), personelId: pr[0].id, turId: (el.find(x => x.ad === 'FRP kalıp laminasyonu') || el[5]).id, sure: 16, not: '' },
+      { id: uid(), asama: 'kalip', tarih: d(61), personelId: pr[2].id, turId: el[0].id, sure: 10, not: '' },
+      { id: uid(), asama: 'kalip', tarih: d(60), personelId: pr[2].id, turId: el[3].id, sure: 8, not: '' }],
+    malzeme: [
+      { id: uid(), asama: 'model', tarih: d(71), malzemeId: id('MDF levha 30 mm'), miktar: 9 },
+      { id: uid(), asama: 'model', tarih: d(71), malzemeId: id('MDF tutkalı'), miktar: 4 },
+      { id: uid(), asama: 'model', tarih: d(66), malzemeId: id('Model astarı / dolgu'), miktar: 3 },
+      { id: uid(), asama: 'kalip', tarih: d(64), malzemeId: id('Kalıp jelkotu (tooling gelcoat)'), miktar: 4 },
+      { id: uid(), asama: 'kalip', tarih: d(63), malzemeId: id('Kalıp reçinesi'), miktar: 22 },
+      { id: uid(), asama: 'kalip', tarih: d(63), malzemeId: id('Kalıp cam elyafı'), miktar: 14 },
+      { id: uid(), asama: 'kalip', tarih: d(62), malzemeId: id('Çelik konstrüksiyon'), miktar: 35 },
+      { id: uid(), asama: 'kalip', tarih: d(60), malzemeId: id('Kalıp ayırıcı / wax'), miktar: 0.5 }] };
+  // KL-205: doğrudan MDF'den işlenmiş kalıp
+  const kB = { id: uid(), kod: 'KL-205', ad: 'Panel kalıbı', parcaId: pB.id, projeId: prB.id, tip: 'mdf', durum: 'Kullanımda', malzemeTanim: 'MDF 30 mm, epoksi kaplama', baslangic: d(50), omur: 60, not: '',
+    cnc: [
+      { id: uid(), tarih: d(50), tezgahId: t[1].id, islemId: ops[0].id, takim: 'Ø16 düz', sure: 4, personelId: pr[3].id, not: '' },
+      { id: uid(), tarih: d(49), tezgahId: t[1].id, islemId: ops[2].id, takim: 'Ø8 küresel', sure: 5.5, personelId: pr[3].id, not: '' },
+      { id: uid(), tarih: d(48), tezgahId: t[1].id, islemId: ops[3].id, takim: 'Ø6 düz', sure: 1.5, personelId: pr[3].id, not: '' }],
+    el: [{ id: uid(), tarih: d(47), personelId: pr[2].id, turId: el[1].id, sure: 4, not: '' }, { id: uid(), tarih: d(47), personelId: pr[2].id, turId: el[3].id, sure: 5, not: '' }, { id: uid(), tarih: d(46), personelId: pr[2].id, turId: el[4].id, sure: 1.5, not: '' }],
+    malzeme: [{ id: uid(), tarih: d(51), malzemeId: id('MDF levha 30 mm'), miktar: 6 }, { id: uid(), tarih: d(51), malzemeId: id('MDF tutkalı'), miktar: 2.5 }, { id: uid(), tarih: d(47), malzemeId: id('Model astarı / dolgu'), miktar: 2 }, { id: uid(), tarih: d(46), malzemeId: id('Kalıp ayırıcı / wax'), miktar: 0.3 }] };
+  for (const m of [kA, kB]) { S.molds.push(m); await saveMold(m); }
+  for (let i = 45; i >= 0; i -= 3) {
+    for (const [p, k, op] of [[pA, kA, pr[0]], [pB, kB, pr[1]]]) {
+      if (p === pB && i % 2) continue;
+      const adet = 2 + Math.floor(Math.random() * 4), fireAdet = Math.random() < 0.3 ? 1 : 0;
+      const plan = partPlan(p).usage;
+      const kullanim = Object.entries(plan).map(([mid, q]) => ({ id: uid(), malzemeId: mid, miktar: +(q * (adet + fireAdet) * (0.95 + Math.random() * 0.15)).toFixed(2) }));
+      const rec = { id: uid(), tarih: d(i), projeId: p.projeId, parcaId: p.id, kalipId: k.id, adet, fireAdet, personelId: op.id, sure: +(num(p.sure) * (adet + fireAdet)).toFixed(1), lot: 'L' + d(i).replace(/-/g, '').slice(2), fireNedeni: fireAdet ? 'Hava kabarcığı' : '', not: '', kullanim };
+      S.prods.push(rec); await saveProd(rec);
+    }
+  }
+}

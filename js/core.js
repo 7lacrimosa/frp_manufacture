@@ -1,0 +1,470 @@
+/* ===== FRP Üretim Takip – çekirdek: yardımcılar, veritabanı, durum, hesaplar, arayüz bileşenleri ===== */
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const num = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return isFinite(n) ? n : 0; };
+const fmt = (n, d = 2) => (Number(n) || 0).toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: d });
+/* ---------- Para birimleri ----------
+ * Tüm maliyetler içeride TEMEL para biriminde hesaplanır (kur = 1 birim döviz kaç temel birim eder).
+ * Ekranda ve raporlarda seçili GÖSTERİM para birimine çevrilir. */
+const curList = () => S.params.dovizler || [];
+const baseCode = () => S.params.genel.temelPB || curList()[0]?.kod || 'TRY';
+const curOf = kod => curList().find(c => c.kod === kod);
+const rateOf = kod => (!kod || kod === baseCode()) ? 1 : num(curOf(kod)?.kur);
+const toBase = (amount, kod) => num(amount) * rateOf(kod);
+const dispCode = () => { const k = S.params.genel.gosterimPB; return k && rateOf(k) ? k : baseCode(); };
+const symOf = kod => curOf(kod)?.sembol || kod;
+const conv = nBase => (Number(nBase) || 0) / (rateOf(dispCode()) || 1);
+const money = n => fmt(conv(n), 2) + ' ' + symOf(dispCode());
+const priceTxt = (v, kod) => v === '' || v == null ? '—' : fmt(v, 2) + ' ' + symOf(kod || baseCode());
+/** Kullanımda olup kuru girilmemiş para birimleri */
+function missingRates() {
+  const P = S.params, used = new Set([P.genel.iscilikPB, P.genel.gosterimPB, ...P.malzemeler.map(m => m.pb), ...P.tezgahlar.map(t => t.pb), ...P.personel.map(p => p.pb)].filter(Boolean));
+  return [...used].filter(k => k !== baseCode() && !num(curOf(k)?.kur));
+}
+const curOpts = () => curList().map(c => ({ v: c.kod, t: c.kod }));
+const localDate = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const today = () => localDate(new Date());
+const trDate = s => s ? s.split('-').reverse().join('.') : '';
+const clone = o => JSON.parse(JSON.stringify(o));
+
+/* ---------- Sabit listeler ---------- */
+const MALZEME_TURLERI = ['Elyaf', 'Reçine', 'Jelkot', 'Katalizör', 'Core', 'Kalıp malzemesi', 'Sarf', 'Diğer'];
+const BIRIMLER = ['kg', 'm²', 'lt', 'adet', 'm'];
+const KALIP_DURUMLARI = ['Tasarım', 'CNC işlemede', 'El işçiliğinde', 'Hazır', 'Kullanımda', 'Bakımda', 'Hurda'];
+const ALAN_KAYNAKLARI = [
+  { v: 'elle', t: 'Elle gir' },
+  { v: 'stp-yarim', t: 'STP – katı kabuk (yüzeyin yarısı)' },
+  { v: 'stp-tam', t: 'STP – tek yüzey (yüzeyin tamamı)' }
+];
+const PROJE_DURUMLARI = ['Teklif', 'Aktif', 'Beklemede', 'Tamamlandı', 'İptal'];
+/** Kalıp yapım yöntemleri: doğrudan MDF'den işlenen kalıp veya MDF model işlenip FRP kalıp alınması */
+const KALIP_TIPLERI = [
+  { v: 'mdf', t: 'MDF kalıp (doğrudan işleme)', k: 'MDF kalıp' },
+  { v: 'model-frp', t: 'MDF model → FRP kalıp', k: 'Model → FRP' },
+  { v: 'diger', t: 'Diğer', k: 'Diğer' }
+];
+const kalipTipAd = (v, short) => { const x = KALIP_TIPLERI.find(y => y.v === v) || KALIP_TIPLERI[0]; return short ? x.k : x.t; };
+const ASAMALAR = [{ v: 'model', t: 'Model' }, { v: 'kalip', t: 'FRP kalıp' }];
+const ACILAR = ['', '0°', '90°', '0/90°', '±45°', '45°', '-45°', 'Rastgele (mat)', 'UD'];
+const TUR_RENK = { 'Elyaf': '#5b8def', 'Reçine': '#e8a33d', 'Jelkot': '#9b6dd6', 'Katalizör': '#d65b5b', 'Core': '#c9a46a', 'Kalıp malzemesi': '#6b7785', 'Sarf': '#4bb39a', 'Diğer': '#9aa4b1' };
+
+/* ---------- IndexedDB ---------- */
+const DB = (() => {
+  let db;
+  const STORES = ['params', 'projects', 'parts', 'molds', 'productions', 'files'];
+  function open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('frp_takip', 2);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        STORES.forEach(s => { if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, { keyPath: 'id' }); });
+      };
+      r.onsuccess = () => { db = r.result; res(); };
+      r.onerror = () => rej(r.error);
+    });
+  }
+  function tx(store, mode, fn) {
+    return new Promise((res, rej) => {
+      const t = db.transaction(store, mode);
+      const req = fn(t.objectStore(store));
+      t.oncomplete = () => res(req && req.result);
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error);
+    });
+  }
+  return {
+    open,
+    getAll: s => tx(s, 'readonly', st => st.getAll()),
+    get: (s, id) => tx(s, 'readonly', st => st.get(id)),
+    put: (s, o) => tx(s, 'readwrite', st => st.put(o)),
+    del: (s, id) => tx(s, 'readwrite', st => st.delete(id)),
+    clear: s => tx(s, 'readwrite', st => st.clear()),
+    STORES
+  };
+})();
+
+/* ---------- Durum ---------- */
+const S = { params: null, projects: [], parts: [], molds: [], prods: [], ui: {} };
+
+const defaultCurrencies = () => [
+  { id: uid(), kod: 'TRY', sembol: '₺', kur: 1, tarih: '' },
+  { id: uid(), kod: 'EUR', sembol: '€', kur: '', tarih: '' },
+  { id: uid(), kod: 'USD', sembol: '$', kur: '', tarih: '' }
+];
+const MOLD_MATERIAL_DEFAULTS = () => {
+  const m = (ad, birim) => ({ id: uid(), ad, tur: 'Kalıp malzemesi', birim, fiyat: 0, pb: 'TRY', alanAgirligi: '', kalinlik: '' });
+  return [m('MDF levha 18 mm', 'm²'), m('MDF levha 30 mm', 'm²'), m('Tooling board', 'kg'), m('MDF tutkalı', 'kg'), m('Model astarı / dolgu', 'kg'), m('Kalıp jelkotu (tooling gelcoat)', 'kg'), m('Kalıp reçinesi', 'kg'), m('Kalıp cam elyafı', 'kg'), m('Kalıp ayırıcı / wax', 'lt'), m('Çelik konstrüksiyon', 'kg')];
+};
+
+/** Varsayılan malzemelerin fiziksel değerleri.
+ * aw: alan ağırlığı g/m² · rho: yoğunluk g/cm³ · ro: el yatırmasında reçine/elyaf ağırlık oranı · t: sabit kalınlık mm (core) */
+const MATERIAL_PHYS = {
+  'Cam elyaf mat CSM 300': { tur: 'Elyaf', birim: 'kg', aw: 300, rho: 2.55, ro: 2.3 },
+  'Cam elyaf mat CSM 450': { tur: 'Elyaf', birim: 'kg', aw: 450, rho: 2.55, ro: 2.3 },
+  'Woven roving 600': { tur: 'Elyaf', birim: 'kg', aw: 600, rho: 2.55, ro: 1.0 },
+  'Biaxial ±45° 800': { tur: 'Elyaf', birim: 'kg', aw: 800, rho: 2.55, ro: 1.0 },
+  'Karbon twill 200': { tur: 'Elyaf', birim: 'kg', aw: 200, rho: 1.78, ro: 1.0 },
+  'Polyester reçine': { tur: 'Reçine', birim: 'kg', rho: 1.2 },
+  'Vinilester reçine': { tur: 'Reçine', birim: 'kg', rho: 1.12 },
+  'Epoksi reçine': { tur: 'Reçine', birim: 'kg', rho: 1.15 },
+  'Jelkot': { tur: 'Jelkot', birim: 'kg', rho: 1.4 },
+  'MEKP katalizör': { tur: 'Katalizör', birim: 'kg' },
+  'PVC köpük 10 mm': { tur: 'Core', birim: 'm²', aw: 800, t: 10 }
+};
+/** Yönteme göre reçine/elyaf oranı (boşsa elyafın kendi oranı kullanılır) */
+const METHOD_RATIO = { 'El yatırması': '', 'Vakum infüzyon': 0.6, 'RTM': 0.6, 'Light RTM': 0.65, 'Püskürtme': 2.5, 'Prepreg': '' };
+
+function defaultParams() {
+  const m = (ad, tur, birim, extra = {}) => ({ id: uid(), ad, tur, birim, fiyat: 0, pb: 'TRY', alanAgirligi: '', kalinlik: '', ...extra });
+  return {
+    id: 'main',
+    surum: 3,
+    dovizler: defaultCurrencies(),
+    genel: { firma: '', temelPB: 'TRY', gosterimPB: 'TRY', iscilikUcreti: 0, iscilikPB: 'TRY', fireOrani: 10, recineOrani: 1.2, katalizorOrani: 1.5, jelkotGm2: 500 },
+    malzemeler: [
+      ...Object.entries(MATERIAL_PHYS).map(([ad, x]) => m(ad, x.tur, x.birim, { alanAgirligi: x.aw ?? '', yogunluk: x.rho ?? '', recineOrani: x.ro ?? '', kalinlik: x.t ?? '' })),
+      m('Kalıp ayırıcı', 'Sarf', 'lt'),
+      m('Vakum torbası filmi', 'Sarf', 'm²'),
+      m('Peel ply', 'Sarf', 'm²'),
+      ...MOLD_MATERIAL_DEFAULTS()
+    ],
+    tezgahlar: [{ id: uid(), ad: 'CNC 5 Eksen', saatUcreti: 0, pb: 'TRY', not: '' }, { id: uid(), ad: 'CNC 3 Eksen', saatUcreti: 0, pb: 'TRY', not: '' }],
+    personel: [],
+    cncIslemleri: ['Kaba frezeleme', 'Yarı ince frezeleme', 'İnce frezeleme', 'Kontur / kesim', 'Delik delme'].map(ad => ({ id: uid(), ad })),
+    elIscilikTurleri: ['Zımparalama', 'Macunlama', 'Astar / boya', 'Polisaj', 'Kalıp ayırıcı uygulama', 'FRP kalıp laminasyonu', 'Flanş / montaj', 'Tamir'].map(ad => ({ id: uid(), ad })),
+    yontemler: Object.entries(METHOD_RATIO).map(([ad, ro]) => ({ id: uid(), ad, recineOrani: ro }))
+  };
+}
+
+async function loadState() {
+  let p = await DB.get('params', 'main');
+  if (!p) { p = defaultParams(); await DB.put('params', p); }
+  const d = defaultParams();
+  const oldVersion = p.surum || 1;
+  for (const k of Object.keys(d)) if (p[k] === undefined) p[k] = d[k];
+  p.surum = oldVersion;
+  p.genel = { ...d.genel, ...p.genel };
+  // v1 → v2 geçişi: para birimi alanları ve kalıp malzemeleri
+  if (!p.surum || p.surum < 2) {
+    const base = p.genel.temelPB || 'TRY';
+    if (p.genel.paraBirimi && p.genel.paraBirimi !== '₺') { const c = p.dovizler.find(x => x.kod === base); if (c) c.sembol = p.genel.paraBirimi; }
+    delete p.genel.paraBirimi;
+    [...p.malzemeler, ...p.tezgahlar].forEach(x => { if (!x.pb) x.pb = base; });
+    const names = new Set(p.malzemeler.map(x => x.ad.toLocaleLowerCase('tr')));
+    MOLD_MATERIAL_DEFAULTS().forEach(x => { if (!names.has(x.ad.toLocaleLowerCase('tr'))) p.malzemeler.push({ ...x, pb: base }); });
+    if (!p.elIscilikTurleri.some(x => x.ad === 'FRP kalıp laminasyonu')) p.elIscilikTurleri.push({ id: uid(), ad: 'FRP kalıp laminasyonu' });
+    p.surum = 2;
+    await DB.put('params', p);
+  }
+  // v2 → v3 geçişi: yoğunluk, reçine oranları; elyaf kalınlığı artık hesaplanıyor
+  if (p.surum < 3) {
+    const OLD_T = { 'Cam elyaf mat CSM 300': 0.7, 'Cam elyaf mat CSM 450': 1.0, 'Woven roving 600': 0.6, 'Biaxial ±45° 800': 0.75, 'Karbon twill 200': 0.25 };
+    p.malzemeler.forEach(m => {
+      const x = MATERIAL_PHYS[m.ad];
+      if (m.yogunluk == null) m.yogunluk = x?.rho ?? '';
+      if (m.recineOrani == null) m.recineOrani = x?.ro ?? '';
+      if (x && !num(m.alanAgirligi) && x.aw) m.alanAgirligi = x.aw;
+      if (OLD_T[m.ad] != null && num(m.kalinlik) === OLD_T[m.ad]) m.kalinlik = '';
+    });
+    p.yontemler.forEach(y => { if (y.recineOrani == null) y.recineOrani = METHOD_RATIO[y.ad] ?? ''; });
+    p.surum = 3;
+    await DB.put('params', p);
+  }
+  S.params = p;
+  S.projects = await DB.getAll('projects');
+  S.parts = await DB.getAll('parts');
+  S.molds = await DB.getAll('molds');
+  S.prods = await DB.getAll('productions');
+}
+
+const saveParams = () => DB.put('params', S.params);
+const saveProject = p => DB.put('projects', p);
+const savePart = p => DB.put('parts', p);
+const saveMold = m => DB.put('molds', m);
+const saveProd = p => DB.put('productions', p);
+
+/* ---------- Bulucular ---------- */
+const byId = (list, id) => (list || []).find(x => x.id === id);
+const mat = id => byId(S.params.malzemeler, id);
+const person = id => byId(S.params.personel, id);
+const machine = id => byId(S.params.tezgahlar, id);
+const part = id => byId(S.parts, id);
+const mold = id => byId(S.molds, id);
+const nameOf = (list, id, empty = '—') => { if (!id) return empty; const x = byId(list, id); return x ? x.ad : '(silinmiş)'; };
+const partLabel = p => p ? [p.kod, p.ad].filter(Boolean).join(' – ') : '—';
+const moldLabel = m => m ? [m.kod, m.ad].filter(Boolean).join(' – ') : '—';
+const project = id => byId(S.projects, id);
+const projLabel = p => p ? [p.kod, p.ad].filter(Boolean).join(' – ') : '—';
+const projCode = id => { if (!id) return ''; const p = project(id); return p ? (p.kod || p.ad) : '(silinmiş)'; };
+/** Üretim kaydının projesi: kayıtta yoksa parçanın projesi */
+const prodProjectId = pr => pr.projeId || part(pr.parcaId)?.projeId || '';
+/** Kalıbın projesi: kalıpta yoksa parçanın projesi */
+const moldProjectId = m => m.projeId || part(m.parcaId)?.projeId || '';
+
+/* ---------- Hesaplar (tümü temel para biriminde) ---------- */
+const defaultRate = () => toBase(S.params.genel.iscilikUcreti, S.params.genel.iscilikPB);
+const personRate = id => { const p = person(id); return (p && num(p.saatUcreti)) ? toBase(p.saatUcreti, p.pb) : defaultRate(); };
+const machineRate = id => { const t = machine(id); return t ? toBase(t.saatUcreti, t.pb) : 0; };
+const matPrice = id => { const m = mat(id); return m ? toBase(m.fiyat, m.pb) : 0; };
+
+const isBlank = v => v === '' || v == null;
+const pick = (...vals) => { for (const v of vals) if (!isBlank(v)) return num(v); return 0; };
+
+/** Bir elyaf katmanı için reçine/elyaf oranı ve kaynağı.
+ * Öncelik: parçaya özel oran → üretim yönteminin oranı → elyafın kendi oranı → genel varsayılan */
+function resinRatio(p, m) {
+  if (!isBlank(p.recineOrani)) return { ro: num(p.recineOrani), src: 'parça' };
+  const y = byId(S.params.yontemler, p.yontemId);
+  if (y && !isBlank(y.recineOrani)) return { ro: num(y.recineOrani), src: 'yöntem: ' + y.ad };
+  if (m && !isBlank(m.recineOrani)) return { ro: num(m.recineOrani), src: 'elyaf' };
+  return { ro: num(S.params.genel.recineOrani), src: 'genel' };
+}
+
+/**
+ * 1 adet parça için otomatik malzeme hesabı.
+ * Net değerler (…Net) parçanın içinde kalan miktardır → öngörülen ağırlık.
+ * Tüketim değerleri fire payı eklenmiş miktardır → planlanan hammadde ve maliyet.
+ */
+function partPlan(p) {
+  const usage = {};
+  const add = (id, q) => { if (id && q > 0) usage[id] = (usage[id] || 0) + q; };
+  const alan = num(p.alan);
+  const fire = pick(p.fire, S.params.genel.fireOrani) / 100;
+  const resinMat = mat(p.recineId);
+  const rhoR = num(resinMat?.yogunluk) || 1.2;
+  let fiberNet = 0, resinNet = 0, coreNet = 0, coreM2 = 0, thick = 0;
+  const layers = (p.katmanlar || []).map(L => {
+    const m = mat(L.malzemeId);
+    const kat = pick(L.kat, 1);
+    const kapsam = pick(L.kapsam, 100);
+    const m2Net = alan * kapsam / 100 * kat;
+    const m2 = m2Net * (1 + fire);
+    const out = { L, m, kat, m2Net, m2, q: 0, kg: 0, kgNet: 0, resinNet: 0, resinKg: 0, t: 0, ro: null, roSrc: '' };
+    if (!m) return out;
+    const aw = num(m.alanAgirligi);
+    if (m.tur === 'Elyaf' && aw) {
+      const { ro, src } = resinRatio(p, m);
+      out.ro = ro; out.roSrc = src;
+      out.kgNet = m2Net * aw / 1000; out.kg = out.kgNet * (1 + fire);
+      out.resinNet = out.kgNet * ro; out.resinKg = out.resinNet * (1 + fire);
+      fiberNet += out.kgNet; resinNet += out.resinNet;
+      // kalınlık: elle girilmişse o, yoksa elyaf + reçine hacminden (boşluksuz kabul)
+      out.t = !isBlank(m.kalinlik) ? kat * num(m.kalinlik) : (num(m.yogunluk) ? kat * (aw / num(m.yogunluk) + aw * ro / rhoR) / 1000 : 0);
+    } else {
+      if (m.birim === 'm²') { out.kgNet = aw ? m2Net * aw / 1000 : 0; coreNet += out.kgNet; if (m.tur === 'Core') coreM2 += m2; }
+      else if (m.birim === 'kg' && aw) { out.kgNet = m2Net * aw / 1000; out.kg = out.kgNet * (1 + fire); coreNet += out.kgNet; }
+      out.t = kat * num(m.kalinlik);
+    }
+    out.q = m.birim === 'm²' ? m2 : out.kg;
+    add(m.id, out.q);
+    // lokal takviyeler (kapsam < %100) toplam kalınlığa tam katılmaz; en kalın bölgeyi göstermek için hepsi eklenir
+    thick += out.t;
+    return out;
+  });
+  const fiberKg = fiberNet * (1 + fire);
+  const resinKg = p.recineId || resinNet ? resinNet * (1 + fire) : 0;
+  add(p.recineId, resinKg);
+  const katOr = pick(p.katalizorOrani, S.params.genel.katalizorOrani);
+  const catNet = p.katalizorId ? resinNet * katOr / 100 : 0;
+  const catKg = catNet * (1 + fire);
+  add(p.katalizorId, catKg);
+  const gm2 = pick(p.jelkotGm2, S.params.genel.jelkotGm2);
+  const jelNet = p.jelkotId ? alan * gm2 / 1000 : 0;
+  const jelKg = jelNet * (1 + fire);
+  add(p.jelkotId, jelKg);
+  if (p.jelkotId) thick += gm2 / (num(mat(p.jelkotId)?.yogunluk) || 1.4) / 1000;
+  (p.sarf || []).forEach(r => add(r.malzemeId, num(r.miktar)));
+  const cost = Object.entries(usage).reduce((s, [id, q]) => s + q * matPrice(id), 0);
+  const agirlik = fiberNet + resinNet + catNet + jelNet + coreNet;
+  const wf = fiberNet + resinNet ? fiberNet / (fiberNet + resinNet) : 0;
+  return { usage, layers, fiberNet, resinNet, catNet, jelNet, coreNet, fiberKg, resinKg, catKg, jelKg, coreM2, thick, agirlik, laminateKg: agirlik, wf, cost, fire, alan };
+}
+
+function usageCost(rows) { return (rows || []).reduce((s, r) => s + num(r.miktar) * matPrice(r.malzemeId), 0); }
+
+function prodCost(pr) {
+  const malz = usageCost(pr.kullanim);
+  const isc = num(pr.sure) * personRate(pr.personelId);
+  return { malz, isc, top: malz + isc };
+}
+
+const inRange = (d, f) => (!f || !f.bas || d >= f.bas) && (!f || !f.bit || d <= f.bit);
+
+const cncCost = r => num(r.sure) * machineRate(r.tezgahId);
+const elCost = r => num(r.sure) * personRate(r.personelId);
+const matRowCost = r => num(r.miktar) * matPrice(r.malzemeId);
+
+/** Kalıp maliyetleri; model→FRP kalıplarda "model" ve "kalip" aşamalarına ayrılır */
+function moldCosts(m, f) {
+  const cnc = (m.cnc || []).filter(r => inRange(r.tarih || '', f));
+  const el = (m.el || []).filter(r => inRange(r.tarih || '', f));
+  const mal = (m.malzeme || []).filter(r => inRange(r.tarih || '', f));
+  const sum = (rows, fn) => rows.reduce((s, r) => s + fn(r), 0);
+  const cncSaat = sum(cnc, r => num(r.sure)), cncMal = sum(cnc, cncCost);
+  const elSaat = sum(el, r => num(r.sure)), elMal = sum(el, elCost);
+  const malMal = sum(mal, matRowCost);
+  const stage = {};
+  for (const a of ASAMALAR.map(x => x.v)) {
+    const isA = r => (r.asama || 'model') === a;
+    stage[a] = {
+      cncSaat: sum(cnc.filter(isA), r => num(r.sure)), cncMal: sum(cnc.filter(isA), cncCost),
+      elSaat: sum(el.filter(isA), r => num(r.sure)), elMal: sum(el.filter(isA), elCost),
+      malMal: sum(mal.filter(isA), matRowCost)
+    };
+    stage[a].top = stage[a].cncMal + stage[a].elMal + stage[a].malMal;
+  }
+  return { cnc, el, mal, cncSaat, cncMal, elSaat, elMal, malMal, top: cncMal + elMal + malMal, stage };
+}
+
+const moldUse = id => S.prods.filter(p => p.kalipId === id).reduce((s, p) => s + num(p.adet) + num(p.fireAdet), 0);
+
+/* ---------- Arayüz yardımcıları ---------- */
+function toast(msg, type = '') {
+  const t = $('#toast');
+  const d = document.createElement('div');
+  d.className = 'toast ' + type; d.textContent = msg;
+  t.appendChild(d);
+  setTimeout(() => d.classList.add('out'), 2600);
+  setTimeout(() => d.remove(), 3000);
+}
+
+function modal(title, body, { onSave, saveLabel = 'Kaydet', wide = false, onOpen } = {}) {
+  const root = $('#modal-root');
+  const w = document.createElement('div');
+  w.className = 'modal-back';
+  w.innerHTML = `<div class="modal ${wide ? 'wide' : ''}">
+    <div class="modal-head"><h3>${esc(title)}</h3><button class="icon" data-close title="Kapat">✕</button></div>
+    <div class="modal-body"></div>
+    <div class="modal-foot"><button class="btn ghost" data-close>Vazgeç</button>${onSave ? `<button class="btn primary" data-save>${esc(saveLabel)}</button>` : ''}</div>
+  </div>`;
+  const b = $('.modal-body', w);
+  if (typeof body === 'string') b.innerHTML = body; else b.appendChild(body);
+  root.appendChild(w);
+  const close = () => w.remove();
+  $$('[data-close]', w).forEach(x => x.onclick = close);
+  w.addEventListener('mousedown', e => { if (e.target === w) close(); });
+  if (onSave) $('[data-save]', w).onclick = async () => { if ((await onSave(b)) !== false) close(); };
+  onOpen && onOpen(b);
+  return { el: b, close };
+}
+
+function confirmBox(msg) {
+  return new Promise(res => {
+    const m = modal('Onay', `<p>${esc(msg)}</p>`, { onSave: () => res(true), saveLabel: 'Evet' });
+    $$('[data-close]', m.el.closest('.modal')).forEach(x => x.addEventListener('click', () => res(false)));
+  });
+}
+
+const opts = (list, sel, { empty = '— seçiniz —', label = x => x.ad } = {}) =>
+  (empty !== null ? `<option value="">${esc(empty)}</option>` : '') +
+  list.map(x => `<option value="${esc(x.id)}" ${x.id === sel ? 'selected' : ''}>${esc(label(x))}</option>`).join('');
+const optsStr = (list, sel) => list.map(x => `<option ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('');
+
+/**
+ * Satır düzenleyici: rows dizisini doğrudan düzenler.
+ * fields: [{key,label,type:'text'|'number'|'date'|'select'|'calc', options:()=>[{v,t}] , calc:(row)=>html, w}]
+ */
+function rowEditor(el, cfg) {
+  const { rows, fields, onChange, addLabel = 'Satır ekle', newRow = () => ({}), reorder = false, footer } = cfg;
+  const optHtml = (f, r) => {
+    const list = typeof f.options === 'function' ? f.options(r) : f.options;
+    return list.map(o => { const v = typeof o === 'object' ? o.v : o; const t = typeof o === 'object' ? o.t : o; return `<option value="${esc(v)}" ${String(r[f.key] ?? '') === String(v) ? 'selected' : ''}>${esc(t)}</option>`; }).join('');
+  };
+  const cell = (f, r) => {
+    if (f.type === 'calc') return `<span class="calc" data-calc="${f.key}">${f.calc(r)}</span>`;
+    if (f.type === 'select') return `<select data-k="${f.key}">${optHtml(f, r)}</select>`;
+    const t = f.type === 'number' ? 'number" step="any' : (f.type || 'text');
+    return `<input type="${t}" data-k="${f.key}" value="${esc(r[f.key] ?? '')}" ${f.ph ? `placeholder="${esc(f.ph)}"` : ''}>`;
+  };
+  function render() {
+    el.innerHTML = `<div class="tbl-wrap"><table class="grid edit">
+      <thead><tr>${reorder ? '<th class="ord-h">#</th>' : ''}${fields.map(f => `<th ${f.w ? `style="width:${f.w}"` : ''} class="${f.type === 'number' || f.type === 'calc' ? 'r' : ''}">${f.label}</th>`).join('')}<th class="act-h"></th></tr></thead>
+      <tbody>${rows.length ? rows.map((r, i) => `<tr data-i="${i}">${reorder ? `<td class="ord"><b>${i + 1}</b><span><button class="mini" data-up title="Yukarı">▲</button><button class="mini" data-down title="Aşağı">▼</button></span></td>` : ''}${fields.map(f => `<td class="${f.type === 'number' || f.type === 'calc' ? 'r' : ''}">${cell(f, r)}</td>`).join('')}<td class="act"><button class="icon danger" data-del title="Satırı sil">✕</button></td></tr>`).join('')
+        : `<tr><td colspan="${fields.length + 2}" class="empty">Henüz kayıt yok</td></tr>`}</tbody>
+      ${footer ? `<tfoot>${footer(rows)}</tfoot>` : ''}
+    </table></div>
+    <button class="btn sm" data-add>+ ${esc(addLabel)}</button>`;
+  }
+  function refreshCalc(tr, r) {
+    fields.filter(f => f.type === 'calc').forEach(f => { const c = $(`[data-calc="${f.key}"]`, tr); if (c) c.innerHTML = f.calc(r); });
+    if (footer) { const tf = $('tfoot', el); if (tf) tf.innerHTML = footer(rows); }
+  }
+  el.onchange = e => {
+    const k = e.target.dataset.k; if (!k) return;
+    const tr = e.target.closest('tr'); const r = rows[+tr.dataset.i];
+    const f = fields.find(x => x.key === k);
+    r[k] = f.type === 'number' ? (e.target.value === '' ? '' : num(e.target.value)) : e.target.value;
+    refreshCalc(tr, r);
+    onChange && onChange();
+  };
+  el.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.hasAttribute('data-add')) { rows.push(newRow()); render(); onChange && onChange(); const last = $$('tbody tr', el).pop(); last && $('input,select', last)?.focus(); return; }
+    const tr = b.closest('tr'); if (!tr) return; const i = +tr.dataset.i;
+    if (b.hasAttribute('data-del')) rows.splice(i, 1);
+    else if (b.hasAttribute('data-up') && i > 0) [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]];
+    else if (b.hasAttribute('data-down') && i < rows.length - 1) [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]];
+    else return;
+    render(); onChange && onChange();
+  };
+  render();
+  /** Tüm satırların hesaplanan hücrelerini (odak kaybetmeden) günceller */
+  const refreshAll = () => $$('tbody tr[data-i]', el).forEach(tr => refreshCalc(tr, rows[+tr.dataset.i]));
+  return { render, refreshAll };
+}
+
+/** Basit form alanlarını bir nesneye bağlar (data-f="anahtar") */
+function bindForm(el, obj, onChange) {
+  $$('[data-f]', el).forEach(inp => {
+    const k = inp.dataset.f;
+    if (inp.type === 'checkbox') inp.checked = !!obj[k]; else inp.value = obj[k] ?? '';
+    inp.addEventListener('change', () => {
+      obj[k] = inp.type === 'checkbox' ? inp.checked : (inp.type === 'number' ? (inp.value === '' ? '' : num(inp.value)) : inp.value);
+      onChange && onChange(k);
+    });
+  });
+}
+
+function debounce(fn, ms = 300) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+function download(name, content, type = 'text/plain') {
+  const blob = content instanceof Blob ? content : new Blob([content], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function toCSV(head, rows) {
+  const q = v => { const s = typeof v === 'number' ? String(v).replace('.', ',') : String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  return '﻿' + [head, ...rows].map(r => r.map(q).join(';')).join('\r\n');
+}
+
+/** Basit sütun grafiği (SVG) – series: [{key,label,color}] yığılmış */
+function barChart(data, series, { h = 220, unit = '' } = {}) {
+  if (!data.length) return '<div class="empty">Veri yok</div>';
+  const W = Math.max(520, data.length * 34), pad = { l: 44, r: 10, t: 14, b: 40 };
+  const max = Math.max(1, ...data.map(d => series.reduce((s, x) => s + (d[x.key] || 0), 0)));
+  const nice = (() => { const p = Math.pow(10, Math.floor(Math.log10(max))); const n = max / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; })();
+  const ih = h - pad.t - pad.b, iw = W - pad.l - pad.r, bw = iw / data.length;
+  let g = '';
+  for (let i = 0; i <= 4; i++) {
+    const v = nice * i / 4, y = pad.t + ih - ih * v / nice;
+    g += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y}" y2="${y}" class="gl"/><text x="${pad.l - 6}" y="${y + 4}" text-anchor="end" class="ax">${fmt(v, 1)}</text>`;
+  }
+  data.forEach((d, i) => {
+    let y = pad.t + ih; const x = pad.l + i * bw + bw * 0.15, w = bw * 0.7;
+    series.forEach(s => {
+      const v = d[s.key] || 0; if (!v) return;
+      const hh = ih * v / nice; y -= hh;
+      g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" fill="${s.color}" rx="2"><title>${esc(d.label)} · ${esc(s.label)}: ${fmt(v)} ${unit}</title></rect>`;
+    });
+    const step = Math.ceil(data.length / 20);
+    if (i % step === 0) g += `<text x="${x + w / 2}" y="${h - pad.b + 16}" text-anchor="middle" class="ax">${esc(d.label)}</text>`;
+  });
+  const legend = series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('');
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${h}" preserveAspectRatio="none" style="min-width:${Math.min(W, 520)}px">${g}</svg><div class="legend">${legend}</div></div>`;
+}
