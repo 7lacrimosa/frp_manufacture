@@ -33,15 +33,16 @@ function ganttHtml(rows, start, days) {
     const bars = sortSteps(r.bars.map(b => b.s)).map(s => r.bars.find(b => b.s === s)).map(b => {
       const a = dayDiff(start, b.s.bas), e = dayDiff(start, stepEnd(b.s));
       if (e < 0 || a > days - 1) return '';
-      let lane = lanes.findIndex(x => x < a);
-      if (lane < 0) { lane = lanes.length; lanes.push(e); } else lanes[lane] = e;
+      let lane = r.single ? 0 : lanes.findIndex(x => x < a);
+      if (r.single) lanes[0] = e;
+      else if (lane < 0) { lane = lanes.length; lanes.push(e); } else lanes[lane] = e;
       const x0 = Math.max(0, a), x1 = Math.min(days - 1, e);
-      const t = planTur(b.s.tur), name = stepName(b.m, b.s, !r.noSeg);
+      const t = planTur(b.s.tur), name = b.label ?? stepName(b.m, b.s, !r.noSeg);
       const icon = b.s.tur === 'kk' ? (b.s.sonuc === 'Uygun' ? '✓ ' : b.s.sonuc ? '✗ ' : '◆ ') : b.s.tur === 'uretim' ? '▶ ' : stepDone(b.s) ? '✓ ' : '';
-      const tip = `${moldLabel(b.m)}\n${name}\n${trDate(b.s.bas)}${stepEnd(b.s) !== b.s.bas ? ' – ' + trDate(stepEnd(b.s)) : ''} (${stepDays(b.s)} gün)\nDurum: ${b.s.durum || 'Planlandı'}${b.s.sonuc ? '\nKK sonucu: ' + b.s.sonuc : ''}${b.s.personelId ? '\nSorumlu: ' + nameOf(S.params.personel, b.s.personelId) : ''}${b.s.not ? '\n' + b.s.not : ''}`;
+      const tip = b.tip ?? `${moldLabel(b.m)}\n${name}\n${trDate(b.s.bas)}${stepEnd(b.s) !== b.s.bas ? ' – ' + trDate(stepEnd(b.s)) : ''} (${stepDays(b.s)} gün)\nDurum: ${b.s.durum || 'Planlandı'}${b.s.sonuc ? '\nKK sonucu: ' + b.s.sonuc : ''}${b.s.personelId ? '\nSorumlu: ' + nameOf(S.params.personel, b.s.personelId) : ''}${b.s.not ? '\n' + b.s.not : ''}`;
       const cls = `g-bar ${stepDone(b.s) ? 'done' : ''} ${stepLate(b.s) ? 'late' : ''} ${b.s.durum === 'Ertelendi' ? 'post' : ''} ${a < 0 ? 'cut-l' : ''} ${e > days - 1 ? 'cut-r' : ''}`;
       const tag = b.link ? 'a' : 'span';
-      return `<${tag} class="${cls}" ${b.link ? `href="${b.link}"` : ''} style="left:${x0 * cw + 2}px;width:${(x1 - x0 + 1) * cw - 4}px;top:${lane * LH + 4}px;--c:${t.c}" title="${esc(tip)}">${esc(icon + name)}</${tag}>`;
+      return `<${tag} class="${cls}" ${b.link ? `href="${b.link}"` : ''} style="left:${x0 * cw + 2}px;width:${(x1 - x0 + 1) * cw - 4}px;top:${lane * LH + 4}px;--c:${b.color || t.c}" title="${esc(tip)}">${esc(icon + name)}</${tag}>`;
     }).join('');
     const h = Math.max(Math.max(1, lanes.length) * LH + 8, r.minH || 0);
     return `<div class="g-row ${r.cls || ''}" style="height:${h}px"><div class="g-lab" style="width:${LAB}px">${r.label}</div><div class="g-tl" style="width:${W}px;background-size:${cw}px 100%">${bars}</div></div>`;
@@ -51,7 +52,21 @@ function ganttHtml(rows, start, days) {
     <div class="g-head"><div class="g-lab" style="width:${LAB}px"></div><div class="g-tl" style="width:${W}px"><div class="g-mons">${months}</div><div class="g-days">${dayHead}</div></div></div>
     <div class="g-body"><div class="g-bg" style="left:${LAB}px;width:${W}px">${weekend}${todayLine}</div>${body || `<div class="empty">Bu aralıkta planlanmış iş yok</div>`}</div>
   </div></div>
-  <div class="legend g-legend">${PLAN_TURLERI.map(t => `<span><i style="background:${t.c}"></i>${esc(t.t)}</span>`).join('')}<span><i class="lg-late"></i>Geciken</span><span><i class="lg-done"></i>Tamamlandı</span></div>`;
+  <div class="legend g-legend">${PLAN_TURLERI.map(t => `<span><i style="background:${t.c}"></i>${esc(t.t)}</span>`).join('')}<span><i style="background:${PROD_COLOR}"></i>Üretim kaydı</span><span><i class="lg-late"></i>Geciken</span><span><i class="lg-done"></i>Tamamlandı</span></div>`;
+}
+
+const PROD_COLOR = '#0f6e4a';
+/** Bir parçanın üretim kayıtlarından tek satırlık zaman çizelgesi satırı (kayıt yoksa null) */
+function prodRow(p, { label } = {}) {
+  const sch = prodSchedule(p.id);
+  if (!sch.length) return null;
+  const cap = partDailyCap(p), tot = sch.reduce((t, x) => t + num(x.r.adet), 0);
+  const bars = sch.map(x => {
+    const s = { tur: 'kayit', bas: x.bas, bit: x.bit, durum: x.bit < today() ? 'Tamamlandı' : x.bas <= today() ? 'Devam ediyor' : 'Planlandı' };
+    const tip = `${partLabel(p)} – üretim kaydı\nKayıt tarihi: ${trDate(x.r.tarih)}${x.bas !== x.r.tarih ? ' (önceki kayıt bittikten sonra başlar)' : ''}\nPlan: ${trDate(x.bas)}${x.days > 1 ? ' – ' + trDate(x.bit) : ''} (${x.days} gün, ${fmt(cap, 2)} adet/gün)\nSağlam: ${fmt(x.r.adet, 0)}${num(x.r.fireAdet) ? ' · Fire: ' + fmt(x.r.fireAdet, 0) : ''}${x.r.lot ? '\nLot: ' + x.r.lot : ''}${x.r.personelId ? '\nOperatör: ' + nameOf(S.params.personel, x.r.personelId) : ''}${x.r.kalipId ? '\nKalıp: ' + moldLabel(mold(x.r.kalipId)) : ''}`;
+    return { s, m: mold(x.r.kalipId) || {}, link: '#uretim', label: `${fmt(x.qty, 0)} adet`, tip, color: PROD_COLOR };
+  });
+  return { cls: 'g-prod', minH: 44, single: true, label: label || `<a href="#parca/${p.id}">🧩 <b>${esc(p.kod || '—')}</b> ${esc(p.ad || '')}</a><div class="g-sub">Üretim kayıtları · ${fmt(tot, 0)} adet · ${fmt(cap, 2)} adet/gün</div>`, bars };
 }
 
 const qcBadge = m => { const q = moldQC(m); return `<span class="qc ${q.cls}" title="Kalite kontrol">${esc(q.txt)}</span>`; };
@@ -67,10 +82,16 @@ function planSection(el, m, onChange) {
   const drawG = () => {
     const st = m.plan.filter(s => s.bas);
     const g = $('[data-g]', el);
-    if (!st.length) { g.innerHTML = '<p class="hint">Plan adımlarına tarih girildiğinde zaman çizelgesi burada görünür.</p>'; return; }
-    const a = st.reduce((x, s) => s.bas < x ? s.bas : x, st[0].bas), b = st.reduce((x, s) => stepEnd(s) > x ? stepEnd(s) : x, stepEnd(st[0]));
-    const start = addDays(a, -1), days = Math.min(150, Math.max(14, dayDiff(start, b) + 3));
-    g.innerHTML = ganttHtml(sortSteps(st).map(s => ({ label: `<span class="g-dot" style="background:${planTur(s.tur).c}"></span>${esc(stepName(m, s))}`, bars: [{ s, m }] })), start, days);
+    const p = part(m.parcaId), pr = p && prodRow(p, { label: `<span class="g-dot" style="background:${PROD_COLOR}"></span>Üretim kayıtları <span class="muted">(${fmt(partDailyCap(p), 2)} adet/gün)</span>` });
+    const all = [...st, ...(pr ? pr.bars.map(b => b.s) : [])];
+    if (!all.length) { g.innerHTML = '<p class="hint">Plan adımlarına tarih girildiğinde zaman çizelgesi burada görünür.</p>'; return; }
+    const a = all.reduce((x, s) => s.bas < x ? s.bas : x, all[0].bas), b = all.reduce((x, s) => stepEnd(s) > x ? stepEnd(s) : x, stepEnd(all[0]));
+    let start = addDays(a, -1), days = dayDiff(start, b) + 3;
+    if (days > 150) { start = addDays(b, -147); days = 150; } // çok uzun aralıkta en yeni 5 ay gösterilir
+    days = Math.max(14, days);
+    const rows = sortSteps(st).map(s => ({ label: `<span class="g-dot" style="background:${planTur(s.tur).c}"></span>${esc(stepName(m, s))}`, bars: [{ s, m }] }));
+    if (pr) rows.push({ ...pr, minH: 0 });
+    g.innerHTML = ganttHtml(rows, start, days);
   };
   const ch = () => { drawG(); onChange && onChange(); };
   const selOpts = (list, label = x => x.ad, empty = '— seçiniz —') => () => [{ v: '', t: empty }, ...list().map(x => ({ v: x.id, t: label(x) }))];
@@ -107,6 +128,10 @@ function planSection(el, m, onChange) {
   };
 
   function templateModal() {
+    // üretim süresi: projedeki hedef adet / günlük kapasite
+    const prt = part(m.parcaId), hedef = num(project(prt?.projeId)?.hedefler?.[prt?.id]);
+    const prodDays = hedef ? Math.max(1, Math.ceil(hedef / partDailyCap(prt))) : 1;
+    const prodNote = hedef ? `${fmt(hedef, 0)} adet hedef, ${fmt(partDailyCap(prt), 2)} adet/gün` : '';
     const find = ad => P.elIscilikTurleri.find(x => x.ad.toLocaleLowerCase('tr') === ad.toLocaleLowerCase('tr'));
     const steps = [
       { k: 'cnc', ad: segs().length ? 'CNC işleme (her bölüm)' : 'CNC işleme', tur: 'cnc', gun: 2, on: true },
@@ -117,7 +142,9 @@ function planSection(el, m, onChange) {
       { k: 'astar', ad: 'Astar / boya', tur: 'el', gun: 1, on: true },
       ...(isModel ? [{ k: 'lam', ad: 'FRP kalıp laminasyonu', tur: 'el', gun: 3, on: true, asama: 'kalip' }, { k: 'polisaj', ad: 'Polisaj', tur: 'el', gun: 1, on: true, asama: 'kalip' }] : [{ k: 'polisaj', ad: 'Polisaj', tur: 'el', gun: 1, on: false }]),
       { k: 'kk', ad: 'Kalite kontrol', tur: 'kk', gun: 1, on: true, asama: 'kalip' },
-      { k: 'uretim', ad: 'Parça üretimi başlangıcı', tur: 'uretim', gun: 1, on: true, asama: 'kalip' }
+      { k: 'uretim', ad: 'Parça üretimi', tur: 'uretim', gun: prodDays, on: true, asama: 'kalip', not: prodNote },
+      { k: 'trim', ad: 'Trimleme', tur: 'trim', gun: 1, on: true, asama: 'kalip' },
+      { k: 'pastar', ad: 'Parça astarlama', tur: 'pastar', gun: 1, on: true, asama: 'kalip' }
     ];
     const last = m.plan.filter(s => s.bas).reduce((x, s) => stepEnd(s) > x ? stepEnd(s) : x, '');
     const md = modal('Standart plan oluştur', `
@@ -223,7 +250,13 @@ function planSection(el, m, onChange) {
     };
 
     const drawGantt = () => {
-      const rows = [];
+      const rows = [], shown = new Set();
+      const addProd = p => {
+        if (!p || shown.has(p.id)) return; shown.add(p.id);
+        const r = prodRow(p); if (!r) return;
+        if (!f.tamam) r.bars = r.bars.filter(b => !stepDone(b.s));
+        if (r.bars.length) rows.push(r);
+      };
       molds().forEach(m => {
         const steps = (m.plan || []).filter(s => s.bas && (f.tamam || !stepDone(s)));
         if (!steps.length) return;
@@ -237,10 +270,13 @@ function planSection(el, m, onChange) {
           if (!gs.length) return;
           rows.push({ cls: 'g-seg', noSeg: true, label: `<span class="g-segl">↳ ${esc(segLabel(g))}${g.ad && g.kod ? ' – ' + esc(g.ad) : ''}</span> <span class="badge seg-${SEGMENT_DURUMLARI.indexOf(segStatus(m, g))}">${esc(segStatus(m, g))}</span>`, bars: gs.map(s => ({ s, m, link: '#kalip/' + m.id })) });
         });
+        addProd(part(m.parcaId)); // parçanın üretim kayıtları kalıbının hemen altında
       });
+      // planı olmayan kalıplarla / kalıpsız üretilen parçalar
+      S.parts.filter(p => !f.proje || p.projeId === f.proje).sort((a, b) => (a.kod || '').localeCompare(b.kod || '', 'tr')).forEach(addProd);
       const days = +f.gun;
       $('#rng').textContent = `${trDate(f.bas)} – ${trDate(addDays(f.bas, days - 1))}`;
-      $('#gantt').innerHTML = rows.length || S.molds.some(m => (m.plan || []).length) ? ganttHtml(rows, f.bas, days)
+      $('#gantt').innerHTML = rows.length || S.molds.some(m => (m.plan || []).length) || S.prods.length ? ganttHtml(rows, f.bas, days)
         : `<div class="empty big">Henüz plan yok.<br>Bir kalıp kartını açıp <b>Üretim planı</b> bölümünden adım ekleyin ya da <b>Standart plan oluştur</b> ile hazır şablonu kullanın.</div>`;
     };
 

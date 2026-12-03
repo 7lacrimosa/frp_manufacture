@@ -26,6 +26,7 @@
       <label>Yedek reçine / elyaf oranı<input type="number" step="any" data-f="recineOrani"><small>Yöntemde ve elyafta oran yoksa kullanılır</small></label>
       <label>Katalizör oranı (reçinenin %'si)<input type="number" step="any" data-f="katalizorOrani"></label>
       <label>Jelkot sarfiyatı (g/m²)<input type="number" step="any" data-f="jelkotGm2"></label>
+      <label>Günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukUretim"><small>Parçada ayrıca girilmemişse üretim planında kullanılır</small></label>
     </div>
     <p class="hint">Bu değerler parça kartında ayrıca belirtilmediği sürece varsayılan olarak kullanılır.</p>
   </section>
@@ -316,8 +317,13 @@ async function loadDemo() {
       st('el', -7, -8, { islemId: elId('Macunlama'), personelId: pr[2].id, durum: 'Planlandı' }),
       st('el', -9, -9, { islemId: elId('Astar / boya'), personelId: pr[2].id, durum: 'Planlandı' }),
       st('kk', -10, -10, { durum: 'Planlandı' }),
-      st('uretim', -12, -12, { durum: 'Planlandı' })] };
+      st('uretim', -12, -21, { durum: 'Planlandı', not: '10 adet, 1 adet/gün' }),
+      st('trim', -22, -22, { durum: 'Planlandı', personelId: pr[1].id }),
+      st('pastar', -23, -23, { durum: 'Planlandı', personelId: pr[2].id })] };
   for (const m of [kA, kB, kC]) { S.molds.push(m); await saveMold(m); }
+  pA.gunlukAdet = 2; await savePart(pA); // kaput: günde 2 adet
+  { const rec = { id: uid(), tarih: d(-12), projeId: prA.id, parcaId: pC.id, kalipId: kC.id, adet: 10, fireAdet: 0, personelId: pr[0].id, sure: 50, lot: '', fireNedeni: '', not: 'Planlanan ilk parti', kullanim: [] };
+    S.prods.push(rec); await saveProd(rec); }
   for (let i = 45; i >= 0; i -= 3) {
     for (const [p, k, op] of [[pA, kA, pr[0]], [pB, kB, pr[1]]]) {
       if (p === pB && i % 2) continue;

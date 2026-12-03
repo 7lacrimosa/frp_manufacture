@@ -57,6 +57,8 @@ const PLAN_TURLERI = [
   { v: 'birlesim', t: 'Bölüm birleştirme', c: '#14a3a3' },
   { v: 'kk', t: 'Kalite kontrol', c: '#9b6dd6' },
   { v: 'uretim', t: 'Parça üretimi', c: '#1f9d6b' },
+  { v: 'trim', t: 'Trimleme', c: '#c0612b' },
+  { v: 'pastar', t: 'Parça astarlama', c: '#d6589b' },
   { v: 'diger', t: 'Diğer', c: '#9aa4b1' }
 ];
 const PLAN_DURUMLARI = ['Planlandı', 'Devam ediyor', 'Tamamlandı', 'Ertelendi'];
@@ -137,7 +139,7 @@ function defaultParams() {
     id: 'main',
     surum: 3,
     dovizler: defaultCurrencies(),
-    genel: { firma: '', temelPB: 'TRY', gosterimPB: 'TRY', iscilikUcreti: 0, iscilikPB: 'TRY', fireOrani: 10, recineOrani: 1.2, katalizorOrani: 1.5, jelkotGm2: 500 },
+    genel: { firma: '', temelPB: 'TRY', gosterimPB: 'TRY', iscilikUcreti: 0, iscilikPB: 'TRY', fireOrani: 10, recineOrani: 1.2, katalizorOrani: 1.5, jelkotGm2: 500, gunlukUretim: 1 },
     malzemeler: [
       ...Object.entries(MATERIAL_PHYS).map(([ad, x]) => m(ad, x.tur, x.birim, { alanAgirligi: x.aw ?? '', yogunluk: x.rho ?? '', recineOrani: x.ro ?? '', kalinlik: x.t ?? '' })),
       m('Kalıp ayırıcı', 'Sarf', 'lt'),
@@ -348,7 +350,7 @@ const segLabel = g => g ? (g.kod || g.ad || 'Bölüm') : '';
 function stepName(m, s, withSeg = true) {
   const P = S.params;
   const isl = s.tur === 'cnc' ? byId(P.cncIslemleri, s.islemId) : s.tur === 'el' ? byId(P.elIscilikTurleri, s.islemId) : null;
-  let n = isl ? isl.ad : (s.tur === 'uretim' ? 'Üretim başlangıcı' : planTur(s.tur).t);
+  let n = isl ? isl.ad : planTur(s.tur).t;
   if (s.tur === 'cnc' && isl) n = 'CNC · ' + n;
   if (s.ad) n = s.ad;
   const g = withSeg && segOf(m, s.segmentId);
@@ -387,6 +389,24 @@ function segStatus(m, g) {
   return 'Bekliyor';
 }
 
+/** Parçanın günlük üretim kapasitesi (adet/gün): parçaya özel değer → genel varsayılan → 1 */
+const partDailyCap = p => num(p?.gunlukAdet) || num(S.params.genel.gunlukUretim) || 1;
+/**
+ * Üretim kayıtlarını zaman çizelgesine yayar: her parça için kayıtlar tarih sırasıyla art arda dizilir,
+ * bir kayıt (sağlam + fire adet) / günlük kapasite kadar gün sürer ve öncekinin bitişinden önce başlayamaz.
+ */
+function prodSchedule(partId) {
+  const p = part(partId), cap = partDailyCap(p);
+  let next = '';
+  return S.prods.filter(r => r.parcaId === partId && r.tarih && num(r.adet) + num(r.fireAdet) > 0)
+    .sort((a, b) => a.tarih.localeCompare(b.tarih))
+    .map(r => {
+      const qty = num(r.adet) + num(r.fireAdet), days = Math.max(1, Math.ceil(qty / cap));
+      const bas = next && next > r.tarih ? next : r.tarih, bit = addDays(bas, days - 1);
+      next = addDays(bit, 1);
+      return { r, qty, days, bas, bit };
+    });
+}
 const moldUse = id => S.prods.filter(p => p.kalipId === id).reduce((s, p) => s + num(p.adet) + num(p.fireAdet), 0);
 
 /* ---------- Arayüz yardımcıları ---------- */
