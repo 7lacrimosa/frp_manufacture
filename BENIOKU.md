@@ -19,6 +19,9 @@ FRP parça üretimini raporlamak için tarayıcıda çalışan, kurulum gerektir
 - Öngörülen ağırlık fire hariç, parçada kalan malzemedir; planlanan tüketim fire payını içerir.
 - Kalınlık, elyaf ve reçine yoğunluklarından (boşluksuz laminat kabulüyle) hesaplanır.
 - **Kalıplar** – yapım yöntemi (MDF kalıp / MDF model → FRP kalıp), CNC işleme, el işçiliği, yalnızca kalıp malzemeleri; model→FRP kalıplarda maliyetler Model ve FRP kalıp aşamalarına ayrılır. Yöntem karşılaştırma tablosu.
+- **Üretim Planı** – tüm kalıpların zaman çizelgesi (2 hafta / 1 ay / 2 ay / 3 ay), geciken ve yaklaşan işler listesi (durum ve kalite kontrol sonucu buradan da güncellenir), kalıp bazında sıradaki iş, kalite kontrol durumu ve planlanan parça üretim başlangıcı.
+- **Kalıp kartı → Üretim planı** – CNC işleme, zımpara / macun / astar gibi yüzey işlemleri, bölüm birleştirme, kalite kontrol (sonuç: Uygun / Düzeltme gerekli / Uygun değil) ve parça üretimi başlangıcı için başlangıç–bitiş tarihleri, sorumlu, tezgah ve durum. "Standart plan oluştur" ile hazır sıra tek tıkla eklenir; "Planı kaydır" ile tamamlanmamış adımlar ileri/geri alınır.
+- **Parçalı kalıp** – kalıp kartında "Parçalı kalıp" işaretlenince bölümler (B1, B2…) tanımlanır; her bölümün CNC planı ve gerçekleşen CNC kayıtları ayrı tutulur, ardından "Bölüm birleştirme" adımı planlanır. Bölüm durumu (Bekliyor / İşlemede / İşlendi / Birleştirildi) plandan otomatik belirlenir ya da elle seçilir.
 - **Parametreler** – para birimleri ve kurlar, hammaddeler ve birim fiyatlar (her biri kendi para biriminde), CNC tezgah ve personel saat ücretleri, işlem listeleri, varsayılan oranlar; yedek alma/geri yükleme.
 
 ## Para birimleri

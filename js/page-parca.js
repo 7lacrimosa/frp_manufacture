@@ -187,7 +187,7 @@
       const adet = ps.reduce((s, x) => s + num(x.adet), 0), fire = ps.reduce((s, x) => s + num(x.fireAdet), 0);
       const son = ps.map(x => x.tarih).sort().pop();
       $('#iliski').innerHTML = `<div class="stat-row"><div class="stat"><b>${fmt(adet, 0)}</b><span>Sağlam adet</span></div><div class="stat"><b>${fmt(fire, 0)}</b><span>Fire adet</span></div><div class="stat"><b>${ps.length}</b><span>Üretim kaydı</span></div><div class="stat"><b>${son ? trDate(son) : '—'}</b><span>Son üretim</span></div></div>
-      <h3>Kalıplar</h3>${ms.length ? `<ul class="links">${ms.map(m => `<li><a href="#kalip/${m.id}">${esc(moldLabel(m))}</a> <span class="badge">${esc(m.durum || '')}</span> <span class="muted">${fmt(moldUse(m.id), 0)} kullanım</span></li>`).join('')}</ul>` : '<p class="muted">Bu parçaya bağlı kalıp yok.</p>'}
+      <h3>Kalıplar</h3>${ms.length ? `<ul class="links">${ms.map(m => `<li><a href="#kalip/${m.id}">${esc(moldLabel(m))}</a> <span class="badge">${esc(m.durum || '')}</span> <span class="muted">${fmt(moldUse(m.id), 0)} kullanım</span>${(m.plan || []).length ? ' ' + qcBadge(m) : ''}</li>`).join('')}</ul>${(() => { const u = partProdStart(p.id); return u ? `<p>Planlanan üretim başlangıcı: <b>${trDate(u.bas)}</b>${stepDone(u) ? ' <span class="pos">✓ başladı</span>' : ''}</p>` : ''; })()}` : '<p class="muted">Bu parçaya bağlı kalıp yok.</p>'}
       <button class="btn sm" id="yeni-kalip">+ Bu parça için kalıp oluştur</button>`;
       $('#yeni-kalip').onclick = async () => { const m = newMold(p.id); S.molds.push(m); await saveMold(m); location.hash = '#kalip/' + m.id; };
     }
@@ -329,5 +329,5 @@
 })();
 
 function newMold(parcaId = '') {
-  return { id: uid(), kod: '', ad: 'Yeni kalıp', parcaId, projeId: '', tip: 'mdf', durum: 'Tasarım', malzemeTanim: '', baslangic: today(), omur: '', not: '', cnc: [], el: [], malzeme: [] };
+  return { id: uid(), kod: '', ad: 'Yeni kalıp', parcaId, projeId: '', tip: 'mdf', durum: 'Tasarım', malzemeTanim: '', baslangic: today(), omur: '', not: '', cnc: [], el: [], malzeme: [], plan: [], parcali: false, segmentler: [] };
 }

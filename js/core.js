@@ -49,6 +49,20 @@ const KALIP_TIPLERI = [
 const kalipTipAd = (v, short) => { const x = KALIP_TIPLERI.find(y => y.v === v) || KALIP_TIPLERI[0]; return short ? x.k : x.t; };
 const ASAMALAR = [{ v: 'model', t: 'Model' }, { v: 'kalip', t: 'FRP kalıp' }];
 const ACILAR = ['', '0°', '90°', '0/90°', '±45°', '45°', '-45°', 'Rastgele (mat)', 'UD'];
+/* ---------- Üretim planı ----------
+ * Plan adımları kalıp kaydında (m.plan) tutulur. Parçalı kalıpların bölümleri m.segmentler içindedir. */
+const PLAN_TURLERI = [
+  { v: 'cnc', t: 'CNC işleme', c: '#5b8def' },
+  { v: 'el', t: 'Yüzey işlemi / el işçiliği', c: '#e8a33d' },
+  { v: 'birlesim', t: 'Bölüm birleştirme', c: '#14a3a3' },
+  { v: 'kk', t: 'Kalite kontrol', c: '#9b6dd6' },
+  { v: 'uretim', t: 'Parça üretimi', c: '#1f9d6b' },
+  { v: 'diger', t: 'Diğer', c: '#9aa4b1' }
+];
+const PLAN_DURUMLARI = ['Planlandı', 'Devam ediyor', 'Tamamlandı', 'Ertelendi'];
+const KK_SONUCLARI = ['', 'Uygun', 'Düzeltme gerekli', 'Uygun değil'];
+const planTur = v => PLAN_TURLERI.find(x => x.v === v) || PLAN_TURLERI[PLAN_TURLERI.length - 1];
+const SEGMENT_DURUMLARI = ['Bekliyor', 'İşlemede', 'İşlendi', 'Birleştirildi'];
 const TUR_RENK = { 'Elyaf': '#5b8def', 'Reçine': '#e8a33d', 'Jelkot': '#9b6dd6', 'Katalizör': '#d65b5b', 'Core': '#c9a46a', 'Kalıp malzemesi': '#6b7785', 'Sarf': '#4bb39a', 'Diğer': '#9aa4b1' };
 
 /* ---------- IndexedDB ---------- */
@@ -319,6 +333,60 @@ function moldCosts(m, f) {
   return { cnc, el, mal, cncSaat, cncMal, elSaat, elMal, malMal, top: cncMal + elMal + malMal, stage };
 }
 
+/* ---------- Plan hesapları ---------- */
+const dParse = s => Date.parse(s + 'T00:00:00Z');
+const addDays = (s, n) => { const d = new Date(dParse(s)); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const dayDiff = (a, b) => Math.round((dParse(b) - dParse(a)) / 864e5);
+const stepEnd = s => s.bit && s.bit >= s.bas ? s.bit : s.bas;
+const stepDays = s => s.bas ? dayDiff(s.bas, stepEnd(s)) + 1 : 0;
+const stepDone = s => s.durum === 'Tamamlandı';
+/** Bitiş tarihi geçmiş ama tamamlanmamış adım */
+const stepLate = s => !stepDone(s) && s.durum !== 'Ertelendi' && !!s.bas && stepEnd(s) < today();
+const segOf = (m, sid) => sid ? byId(m.segmentler, sid) : null;
+const segLabel = g => g ? (g.kod || g.ad || 'Bölüm') : '';
+/** Adımın kısa adı: işlem adı (varsa) yoksa tür adı; parçalı kalıplarda bölüm kodu eklenir */
+function stepName(m, s, withSeg = true) {
+  const P = S.params;
+  const isl = s.tur === 'cnc' ? byId(P.cncIslemleri, s.islemId) : s.tur === 'el' ? byId(P.elIscilikTurleri, s.islemId) : null;
+  let n = isl ? isl.ad : (s.tur === 'uretim' ? 'Üretim başlangıcı' : planTur(s.tur).t);
+  if (s.tur === 'cnc' && isl) n = 'CNC · ' + n;
+  if (s.ad) n = s.ad;
+  const g = withSeg && segOf(m, s.segmentId);
+  return g ? `${n} [${segLabel(g)}]` : n;
+}
+const sortSteps = list => [...list].sort((a, b) => (a.bas || '9999').localeCompare(b.bas || '9999') || (stepEnd(a) || '').localeCompare(stepEnd(b) || ''));
+/** Kalıbın kalite kontrol özeti */
+function moldQC(m) {
+  const kk = sortSteps((m.plan || []).filter(s => s.tur === 'kk'));
+  if (!kk.length) return { cls: 'qc-none', txt: 'Planlanmadı' };
+  const done = kk.filter(stepDone);
+  const last = done[done.length - 1];
+  const open = kk.find(s => !stepDone(s));
+  if (last && (!open || last.sonuc === 'Uygun')) {
+    const ok = last.sonuc === 'Uygun' || !last.sonuc;
+    return { cls: ok ? 'qc-ok' : 'qc-bad', txt: `${last.sonuc || 'Yapıldı'} · ${trDate(stepEnd(last))}`, step: last };
+  }
+  if (open) return { cls: stepLate(open) ? 'qc-late' : 'qc-plan', txt: `${stepLate(open) ? 'Gecikti' : 'Planlı'} · ${trDate(open.bas)}`, step: open };
+  return { cls: 'qc-none', txt: '—' };
+}
+/** Sıradaki (tamamlanmamış) plan adımı */
+const moldNextStep = m => sortSteps((m.plan || []).filter(s => !stepDone(s) && s.bas))[0] || null;
+/** Parçanın planlanan üretim başlangıcı (kalıp planlarındaki "Parça üretimi" adımlarından) */
+function partProdStart(partId) {
+  const st = S.molds.filter(m => m.parcaId === partId).flatMap(m => (m.plan || []).filter(s => s.tur === 'uretim' && s.bas));
+  return sortSteps(st)[0] || null;
+}
+/** Parçalı kalıpta bir bölümün durumu: plandaki adımlarından türetilir */
+function segStatus(m, g) {
+  if (g.durum) return g.durum;
+  const st = (m.plan || []).filter(s => s.segmentId === g.id);
+  const join = (m.plan || []).filter(s => s.tur === 'birlesim' && (!s.segmentId || s.segmentId === g.id));
+  if (join.length && join.every(stepDone)) return 'Birleştirildi';
+  if (st.length && st.every(stepDone)) return 'İşlendi';
+  if (st.some(s => s.durum === 'Devam ediyor' || stepDone(s)) || (m.cnc || []).some(r => r.segmentId === g.id)) return 'İşlemede';
+  return 'Bekliyor';
+}
+
 const moldUse = id => S.prods.filter(p => p.kalipId === id).reduce((s, p) => s + num(p.adet) + num(p.fireAdet), 0);
 
 /* ---------- Arayüz yardımcıları ---------- */
@@ -375,8 +443,10 @@ function rowEditor(el, cfg) {
   };
   const cell = (f, r) => {
     if (f.type === 'calc') return `<span class="calc" data-calc="${f.key}">${f.calc(r)}</span>`;
+    if (f.type === 'select' && f.hide && f.hide(r)) return '<span class="muted">—</span>';
     if (f.type === 'select') return `<select data-k="${f.key}">${optHtml(f, r)}</select>`;
     const t = f.type === 'number' ? 'number" step="any' : (f.type || 'text');
+    if (f.hide && f.hide(r)) return '';
     return `<input type="${t}" data-k="${f.key}" value="${esc(r[f.key] ?? '')}" ${f.ph ? `placeholder="${esc(f.ph)}"` : ''}>`;
   };
   function render() {
@@ -397,7 +467,8 @@ function rowEditor(el, cfg) {
     const tr = e.target.closest('tr'); const r = rows[+tr.dataset.i];
     const f = fields.find(x => x.key === k);
     r[k] = f.type === 'number' ? (e.target.value === '' ? '' : num(e.target.value)) : e.target.value;
-    refreshCalc(tr, r);
+    f.onSet && f.onSet(r);
+    if (f.rerender) render(); else refreshCalc(tr, r);
     onChange && onChange();
   };
   el.onclick = e => {
