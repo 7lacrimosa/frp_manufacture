@@ -56,7 +56,7 @@ function moldMethodCompare(molds, f) {
   Pg.kalip = (el, id) => {
     const m = mold(id);
     if (!m) { el.innerHTML = pageHead('Kalıp bulunamadı') + '<a href="#kaliplar">← Kalıplara dön</a>'; return; }
-    m.cnc ||= []; m.el ||= []; m.malzeme ||= []; m.tip ||= 'mdf'; m.plan ||= []; m.segmentler ||= [];
+    migrateMold(m); m.malzeme ||= []; m.tip ||= 'mdf'; m.plan ||= []; m.segmentler ||= [];
     const P = S.params;
     const isModel = m.tip === 'model-frp';
     const save = debounce(() => saveMold(m), 250);
@@ -81,14 +81,12 @@ function moldMethodCompare(molds, f) {
           <label class="chk" style="align-self:end;padding-bottom:8px"><input type="checkbox" data-f="parcali"> Parçalı kalıp <small>(bölümler ayrı işlenip birleştirilir)</small></label>
         </div>
         <label class="full">Notlar<textarea data-f="not" rows="2"></textarea></label>
-        ${isModel ? '<p class="hint">Model → FRP kalıp yönteminde her kaydın <b>aşamasını</b> (Model / FRP kalıp) seçin; maliyetler iki aşama için ayrı gösterilir.</p>' : ''}
+        ${isModel ? '<p class="hint">Model → FRP kalıp yönteminde her iş adımının ve malzemenin <b>aşamasını</b> (Model / FRP kalıp) seçin; maliyetler iki aşama için ayrı gösterilir.</p>' : ''}
       </section>
       <section class="card"><h2>Özet</h2><div id="ozet"></div></section>
     </div>
     ${m.parcali ? `<section class="card"><div class="card-head"><h2>Kalıp bölümleri</h2><span class="hint">Her bölüm ayrı CNC'de işlenir, sonra birleştirilir. Durum boş bırakılırsa plan ve CNC kayıtlarından otomatik belirlenir.</span></div><div id="ed-seg"></div></section>` : ''}
-    <section class="card"><div class="card-head"><h2>Üretim planı</h2><span class="hint">Kalıp işleme, zımpara / macun / astar, ${m.parcali ? 'bölüm birleştirme, ' : ''}kalite kontrol ve parça üretimi tarihleri</span></div><div id="plan"></div></section>
-    <section class="card"><div class="card-head"><h2>CNC işleme</h2><span class="hint">Maliyet = süre × tezgah saat ücreti (Parametreler → CNC tezgahları)</span></div><div id="ed-cnc"></div></section>
-    <section class="card"><div class="card-head"><h2>Kalıp el işçiliği</h2><span class="hint">Maliyet = süre × personel saat ücreti</span></div><div id="ed-el"></div></section>
+    <section class="card"><div class="card-head"><h2>Kalıp iş adımları ve plan</h2><span class="hint">CNC işleme, zımpara / macun / astar, ${m.parcali ? 'bölüm birleştirme, ' : ''}kalite kontrol ve numune parça. Planlanan tarihler ile gerçekleşen saat ve maliyet aynı satırda tutulur. Maliyet: CNC'de süre × tezgah saat ücreti, diğer işlerde süre × personel saat ücreti.</span></div><div id="plan"></div></section>
     <section class="card"><div class="card-head"><h2>Kalıp malzeme kullanımı</h2><span class="hint">Yalnızca türü “Kalıp malzemesi” olan malzemeler listelenir — <a href="#parametreler">Parametreler → Hammaddeler</a></span></div><div id="ed-mal"></div></section>`;
 
     const ozet = () => {
@@ -110,13 +108,13 @@ function moldMethodCompare(molds, f) {
         </tbody></table>
         <p class="muted">${prs.length} üretim kaydında kullanıldı.</p>
         <h3>Plan</h3>${(() => {
-          const n = moldNextStep(m), u = sortSteps(m.plan.filter(s => s.tur === 'uretim' && s.bas))[0], late = m.plan.filter(stepLate).length;
+          const n = moldNextStep(m), u = sortSteps(m.plan.filter(s => s.tur === 'numune' && s.bas))[0], late = m.plan.filter(stepLate).length;
           const done = m.plan.filter(stepDone).length;
           return m.plan.length ? `<table class="grid"><tbody>
             <tr><td>İlerleme</td><td class="r">${done} / ${m.plan.length} adım</td></tr>
             <tr><td>Sıradaki iş</td><td class="r ${n && stepLate(n) ? 'neg' : ''}">${n ? esc(stepName(m, n)) + ' · ' + trDate(n.bas) : 'Tümü tamamlandı'}</td></tr>
             <tr><td>Kalite kontrol</td><td class="r">${qcBadge(m)}</td></tr>
-            <tr><td>Parça üretimi başlangıcı</td><td class="r">${u ? trDate(u.bas) : '—'}</td></tr>
+            <tr><td>Numune parça</td><td class="r">${u ? trDate(u.bas) + (stepDone(u) ? ' <span class="pos">✓</span>' : '') : '—'}</td></tr>
             ${late ? `<tr><td colspan="2" class="neg">${late} adımın bitiş tarihi geçti</td></tr>` : ''}
           </tbody></table>` : '<p class="muted">Plan oluşturulmadı.</p>';
         })()}`;
@@ -128,40 +126,11 @@ function moldMethodCompare(molds, f) {
     }); // proje boşsa parçanın projesi kullanılır (moldProjectId)
     $('#tip').onchange = async e => {
       m.tip = e.target.value;
-      if (m.tip === 'model-frp') [...m.cnc, ...m.el, ...m.malzeme].forEach(r => { r.asama ||= 'model'; });
+      if (m.tip === 'model-frp') [...m.plan, ...m.malzeme].forEach(r => { r.asama ||= 'model'; });
       await saveMold(m); route();
     };
     const ch = () => { save(); ozet(); };
 
-    rowEditor($('#ed-cnc'), {
-      rows: m.cnc, onChange: ch, addLabel: 'CNC işlemi ekle',
-      newRow: () => { const l = m.cnc[m.cnc.length - 1]; return { id: uid(), asama: lastAsama(m.cnc), tarih: today(), tezgahId: l?.tezgahId || P.tezgahlar[0]?.id || '', islemId: '', takim: '', sure: '', personelId: l?.personelId || '', not: '' }; },
-      fields: [
-        ...asamaField,
-        ...(m.parcali ? [{ key: 'segmentId', label: 'Bölüm', type: 'select', options: () => [{ v: '', t: 'Tüm kalıp' }, ...m.segmentler.map(g => ({ v: g.id, t: segLabel(g) }))], w: '100px' }] : []),
-        { key: 'tarih', label: 'Tarih', type: 'date', w: '140px' },
-        { key: 'tezgahId', label: 'Tezgah', type: 'select', options: pOpts(() => P.tezgahlar) },
-        { key: 'islemId', label: 'İşlem', type: 'select', options: pOpts(() => P.cncIslemleri) },
-        { key: 'takim', label: 'Takım / strateji' },
-        { key: 'sure', label: 'Süre (saat)', type: 'number', w: '90px' },
-        { key: 'mal', label: 'Maliyet', type: 'calc', calc: r => money(cncCost(r)) },
-        { key: 'personelId', label: 'Operatör', type: 'select', options: pOpts(() => P.personel) },
-        { key: 'not', label: 'Not' }
-      ]
-    });
-    rowEditor($('#ed-el'), {
-      rows: m.el, onChange: ch, addLabel: 'El işçiliği ekle',
-      newRow: () => { const l = m.el[m.el.length - 1]; return { id: uid(), asama: lastAsama(m.el), tarih: today(), personelId: l?.personelId || '', turId: '', sure: '', not: '' }; },
-      fields: [
-        ...asamaField,
-        { key: 'tarih', label: 'Tarih', type: 'date', w: '140px' },
-        { key: 'turId', label: 'İşlem türü', type: 'select', options: pOpts(() => P.elIscilikTurleri) },
-        { key: 'personelId', label: 'Personel', type: 'select', options: pOpts(() => P.personel) },
-        { key: 'sure', label: 'Süre (saat)', type: 'number', w: '90px' },
-        { key: 'mal', label: 'Maliyet', type: 'calc', calc: r => money(elCost(r)) },
-        { key: 'not', label: 'Not' }
-      ]
-    });
     rowEditor($('#ed-mal'), {
       rows: m.malzeme, onChange: ch, addLabel: 'Malzeme ekle',
       newRow: () => ({ id: uid(), asama: lastAsama(m.malzeme), tarih: today(), malzemeId: '', miktar: '' }),
@@ -188,7 +157,7 @@ function moldMethodCompare(molds, f) {
           { key: 'olcu', label: 'Ölçü / blok', ph: 'ör. 1200×800×300 mm' },
           { key: 'tezgahId', label: 'Tezgah', type: 'select', options: pOpts(() => P.tezgahlar) },
           { key: 'cnc', label: 'Planlanan CNC', type: 'calc', calc: segDates },
-          { key: 'saat', label: 'Gerç. CNC saat', type: 'calc', calc: g => fmt(m.cnc.filter(r => r.segmentId === g.id).reduce((t, r) => t + num(r.sure), 0), 1) },
+          { key: 'saat', label: 'Gerç. CNC saat', type: 'calc', calc: g => fmt(m.plan.filter(r => r.tur === 'cnc' && r.segmentId === g.id).reduce((t, r) => t + num(r.sure), 0), 1) },
           { key: 'durum', label: 'Durum', type: 'select', w: '170px', options: g => [{ v: '', t: 'Otomatik: ' + segStatus(m, { ...g, durum: '' }) }, ...SEGMENT_DURUMLARI.map(x => ({ v: x, t: x }))] },
           { key: 'not', label: 'Not' }
         ]
@@ -197,7 +166,7 @@ function moldMethodCompare(molds, f) {
     ozet();
 
     $('#sil').onclick = async () => {
-      if (!(await confirmBox(`"${moldLabel(m)}" kalıbı ve tüm CNC/el işçiliği kayıtları silinecek. Emin misiniz?`))) return;
+      if (!(await confirmBox(`"${moldLabel(m)}" kalıbı, iş adımları ve malzeme kayıtları silinecek. Emin misiniz?`))) return;
       S.molds = S.molds.filter(x => x.id !== m.id); await DB.del('molds', m.id); toast('Kalıp silindi'); location.hash = '#kaliplar';
     };
   };

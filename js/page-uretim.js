@@ -21,7 +21,7 @@
       const L = list();
       const t = L.reduce((s, p) => { const c = prodCost(p); s.a += num(p.adet); s.f += num(p.fireAdet); s.m += c.malz; s.i += c.isc; return s; }, { a: 0, f: 0, m: 0, i: 0 });
       $('#tbl').innerHTML = L.length ? `<div class="tbl-wrap"><table class="grid hover">
-        <thead><tr><th>Tarih</th><th>Proje</th><th>Parça</th><th>Kalıp</th><th>Lot</th><th class="r">Adet</th><th class="r">Fire</th><th>Operatör</th><th class="r">Süre (sa)</th><th class="r">Hammadde</th><th class="r">İşçilik</th><th class="r">Toplam</th><th class="r">Birim</th></tr></thead>
+        <thead><tr><th>Tarih</th><th>Proje</th><th>Parça</th><th>Kalıp</th><th>Lot</th><th class="r">Adet</th><th class="r">Fire</th><th>Operatör (döküm)</th><th class="r">Süre (sa)</th><th class="r">Hammadde</th><th class="r">İşçilik</th><th class="r">Toplam</th><th class="r">Birim</th></tr></thead>
         <tbody>${L.map(p => { const c = prodCost(p); return `<tr data-id="${p.id}"><td>${trDate(p.tarih)}</td><td>${prodProjectId(p) ? `<span class="proj-tag">${esc(projCode(prodProjectId(p)))}</span>` : ''}</td><td>${esc(partLabel(part(p.parcaId)))}</td><td>${esc(moldLabel(mold(p.kalipId)))}</td><td>${esc(p.lot || '')}</td><td class="r"><b>${fmt(p.adet, 0)}</b></td><td class="r ${num(p.fireAdet) ? 'neg' : ''}">${fmt(p.fireAdet, 0)}</td><td>${esc(nameOf(S.params.personel, p.personelId))}</td><td class="r">${fmt(p.sure, 1)}</td><td class="r">${money(c.malz)}</td><td class="r">${money(c.isc)}</td><td class="r">${money(c.top)}</td><td class="r">${num(p.adet) ? money(c.top / num(p.adet)) : '—'}</td></tr>`; }).join('')}</tbody>
         <tfoot><tr><td colspan="5">${L.length} kayıt</td><td class="r">${fmt(t.a, 0)}</td><td class="r">${fmt(t.f, 0)}</td><td colspan="2"></td><td class="r">${money(t.m)}</td><td class="r">${money(t.i)}</td><td class="r">${money(t.m + t.i)}</td><td class="r">${t.a ? money((t.m + t.i) / t.a) : '—'}</td></tr></tfoot>
         </table></div><p class="hint">Düzenlemek için satıra tıklayın.</p>` : '<div class="empty big">Kayıt yok.</div>';
@@ -44,31 +44,65 @@
     const r = existing ? clone(existing) : { id: uid(), tarih: today(), projeId: last?.projeId || '', parcaId: last?.parcaId || '', kalipId: last?.kalipId || '', adet: 1, fireAdet: 0, personelId: last?.personelId || '', sure: '', lot: '', fireNedeni: '', not: '', kullanim: [] };
     const body = document.createElement('div');
     body.innerHTML = `<div class="form-grid g3">
-        <label>Tarih<input type="date" data-f="tarih"></label>
-        <label>Proje<select data-f="projeId">${opts(S.projects, null, { empty: '— proje seçilmedi —', label: projLabel })}</select></label>
         <label>Parça<select data-f="parcaId" id="p-sel"></select></label>
-        <label>Kalıp<select data-f="kalipId" id="k-sel"></select></label>
+        <div class="info-box" id="pk-info"></div>
+        <label>Başlangıç tarihi<input type="date" data-f="tarih"><small>Planda dökümün başlayacağı gün</small></label>
         <label>Sağlam adet<input type="number" step="1" min="0" data-f="adet"></label>
         <label>Fire (hatalı) adet<input type="number" step="1" min="0" data-f="fireAdet"></label>
         <label>Fire nedeni<input data-f="fireNedeni" list="fire-nedenleri"></label>
-        <label>Operatör<select data-f="personelId">${opts(P.personel)}</select></label>
         <label>Toplam işçilik süresi (saat)<input type="number" step="any" data-f="sure"></label>
         <label>Lot / iş emri no<input data-f="lot"></label>
       </div>
+      <div class="card-head" style="margin-top:14px"><h3>İşler ve personel</h3><span class="hint">Her iş, atanan personelin çalışma günlerine göre planlanır; farklı kişilere atanan işler paralel yürür. Standart işler Parametreler → İşlem listeleri'nden düzenlenir.</span></div>
+      <div id="isler"></div>
       <datalist id="fire-nedenleri">${['Hava kabarcığı', 'Kuru bölge', 'Jelkot hatası', 'Delaminasyon', 'Ölçü hatası', 'Kalıptan çıkarma hasarı', 'Kür problemi'].map(x => `<option>${x}</option>`).join('')}</datalist>
       <div class="card-head"><h3>Gerçekleşen hammadde kullanımı</h3><div class="actions"><button class="btn sm" id="plan-doldur">Plana göre doldur</button></div></div>
       <div id="ed-kul"></div>
       <div id="ozet" class="sum-box"></div>
       <label class="full">Not<textarea data-f="not" rows="2"></textarea></label>`;
 
-    if (!r.projeId) r.projeId = part(r.parcaId)?.projeId || '';
+    // işler: kayıtta yoksa standart işlerin tamamı
+    const L = P.uretimIsleri || [];
+    const tasks = L.map(is => {
+      const x = r.isler ? r.isler.find(y => y.isId === is.id) : null;
+      return { is, on: r.isler ? !!x : true, personelId: is.k === 'dokum' ? (r.personelId || is.personelId || '') : (x ? x.personelId : is.personelId || '') };
+    });
     const fillParts = () => {
-      const ps = S.parts.filter(p => !r.projeId || p.projeId === r.projeId || p.id === r.parcaId);
-      $('#p-sel', body).innerHTML = opts(ps, r.parcaId, { label: partLabel, empty: r.projeId && !ps.length ? '— bu projede parça yok —' : '— seçiniz —' });
+      const ps = [...S.parts].sort((a, b) => (projCode(a.projeId) + a.kod).localeCompare(projCode(b.projeId) + b.kod, 'tr'));
+      $('#p-sel', body).innerHTML = opts(ps, r.parcaId, { label: p => [p.projeId ? projCode(p.projeId) + ' ·' : '', partLabel(p)].filter(Boolean).join(' ') });
     };
+    /** Parça seçilince proje ve kalıp parçadan gelir; parçanın birden çok kalıbı varsa kalıp seçilir */
     const fillMolds = () => {
-      const ms = S.molds.filter(m => !r.parcaId || m.parcaId === r.parcaId || m.id === r.kalipId);
-      $('#k-sel', body).innerHTML = opts(ms, r.kalipId, { label: moldLabel, empty: '— kalıp —' });
+      const p = part(r.parcaId);
+      r.projeId = p?.projeId || '';
+      const ms = S.molds.filter(m => m.parcaId === r.parcaId);
+      if (!ms.some(m => m.id === r.kalipId)) r.kalipId = ms[0]?.id || '';
+      $('#pk-info', body).innerHTML = p ? `<div><span>Proje</span><b>${r.projeId ? esc(projLabel(project(r.projeId))) : '—'}</b></div>
+        <div><span>Kalıp</span>${ms.length > 1 ? `<select id="k-sel">${opts(ms, r.kalipId, { label: moldLabel, empty: null })}</select>` : `<b>${ms.length ? esc(moldLabel(ms[0])) : '<span class="muted">parçaya bağlı kalıp yok</span>'}</b>`}</div>`
+        : '<span class="muted">Parça seçildiğinde proje ve kalıp otomatik gelir.</span>';
+      const k = $('#k-sel', body); if (k) k.onchange = () => { r.kalipId = k.value; };
+    };
+    const drawTasks = () => {
+      const p = part(r.parcaId), cap = partDailyCap(p), qty = num(r.adet) + num(r.fireAdet), n = Math.max(1, Math.ceil(qty / cap));
+      const dokumPid = tasks.find(t => t.is.k === 'dokum')?.personelId || '';
+      let days = [];
+      if (r.tarih && qty) { let x = nextWorkday(r.tarih, dokumPid); for (let i = 0; i < n; i++) { days.push(x); x = nextWorkday(addDays(x, 1), dokumPid); } }
+      const tdays = t => { const g = num(t.is.gecikme); return [...new Set(days.map(d => g ? shiftWork(addDays(d, 1), g - 1, t.personelId) : nextWorkday(d, t.personelId)))].sort(); };
+      $('#isler', body).innerHTML = `<table class="grid"><thead><tr><th style="width:30px"></th><th>İş</th><th>Zamanlama</th><th style="width:220px">Personel</th><th>Planlanan günler</th></tr></thead><tbody>
+        ${tasks.map((t, i) => { const td = t.on ? tdays(t) : []; return `<tr class="${t.on ? '' : 'row-done'}"><td><input type="checkbox" data-on="${i}" ${t.on ? 'checked' : ''} ${t.is.k === 'dokum' ? 'disabled title="Döküm her kayıtta vardır"' : ''}></td>
+          <td><span class="g-dot" style="background:${t.is.renk || '#0f6e4a'}"></span>${esc(t.is.ad)}${t.is.k === 'dokum' ? ' <span class="badge">operatör</span>' : ''}</td>
+          <td class="muted">${num(t.is.gecikme) ? `dökümden ${fmt(t.is.gecikme, 0)} iş günü sonra` : 'döküm günü'}</td>
+          <td><select data-p="${i}" ${t.on ? '' : 'disabled'}>${opts(P.personel, t.personelId, { empty: '— atanmadı —' })}</select></td>
+          <td>${td.length ? `${trDate(td[0])}${td.length > 1 ? ' – ' + trDate(td[td.length - 1]) : ''} <span class="muted">(${td.length} gün)</span>` : '<span class="muted">—</span>'}</td></tr>`; }).join('')}
+        </tbody></table>
+        <p class="hint">${qty ? `${fmt(qty, 0)} adet ÷ ${fmt(cap, 2)} adet/gün = <b>${n} döküm günü</b>. ` : ''}Aynı parçanın önceki kaydı bitmeden bu kaydın dökümü başlamaz; plandaki kesin tarihler <a href="#plan">Üretim Planı</a>'nda görünür. Tatil ve izinler <a href="#takvim">Çalışma Takvimi</a>'nden ayarlanır.</p>`;
+    };
+    $('#isler', body).onchange = e => {
+      const i = e.target.dataset.on ?? e.target.dataset.p; if (i === undefined) return;
+      const t = tasks[+i];
+      if (e.target.dataset.on !== undefined) t.on = e.target.checked; else t.personelId = e.target.value;
+      if (t.is.k === 'dokum') r.personelId = t.personelId;
+      drawTasks(); ozet();
     };
     const fromPlan = () => {
       const p = part(r.parcaId); if (!p) return toast('Önce parça seçin', 'err');
@@ -88,6 +122,8 @@
       wide: true,
       onSave: async () => {
         if (!r.parcaId) { toast('Parça seçin', 'err'); return false; }
+        r.isler = tasks.filter(t => t.on).map(t => ({ isId: t.is.id, personelId: t.personelId }));
+        r.personelId = tasks.find(t => t.is.k === 'dokum')?.personelId ?? r.personelId;
         if (!r.tarih) { toast('Tarih girin', 'err'); return false; }
         r.kullanim = r.kullanim.filter(x => x.malzemeId);
         const i = S.prods.findIndex(x => x.id === r.id);
@@ -96,19 +132,12 @@
       }
     });
     bindForm(body, r, k => {
-      if (k === 'projeId') {
-        if (r.parcaId && part(r.parcaId)?.projeId && part(r.parcaId).projeId !== r.projeId) { r.parcaId = ''; r.kalipId = ''; fillMolds(); }
-        fillParts();
-      }
-      if (k === 'parcaId') {
-        const pj = part(r.parcaId)?.projeId;
-        if (!r.projeId && pj) { r.projeId = pj; $('[data-f="projeId"]', body).value = pj; }
-        fillMolds(); if (!existing || !r.kullanim.length) fromPlan();
-      }
+      if (k === 'parcaId') { fillMolds(); if (!existing || !r.kullanim.length) fromPlan(); }
       if (k === 'adet' || k === 'fireAdet') { if (!existing) fromPlan(); else ed.render(); }
+      if (['parcaId', 'adet', 'fireAdet', 'tarih'].includes(k)) drawTasks();
       ozet();
     });
-    fillParts(); fillMolds();
+    fillParts(); fillMolds(); drawTasks();
     const ed = rowEditor($('#ed-kul', body), {
       rows: r.kullanim, addLabel: 'Malzeme ekle', onChange: ozet,
       newRow: () => ({ id: uid(), malzemeId: '', miktar: '' }),
