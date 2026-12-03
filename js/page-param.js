@@ -278,7 +278,46 @@ async function loadDemo() {
       { id: uid(), tarih: d(48), tezgahId: t[1].id, islemId: ops[3].id, takim: 'Ø6 düz', sure: 1.5, personelId: pr[3].id, not: '' }],
     el: [{ id: uid(), tarih: d(47), personelId: pr[2].id, turId: el[1].id, sure: 4, not: '' }, { id: uid(), tarih: d(47), personelId: pr[2].id, turId: el[3].id, sure: 5, not: '' }, { id: uid(), tarih: d(46), personelId: pr[2].id, turId: el[4].id, sure: 1.5, not: '' }],
     malzeme: [{ id: uid(), tarih: d(51), malzemeId: id('MDF levha 30 mm'), miktar: 6 }, { id: uid(), tarih: d(51), malzemeId: id('MDF tutkalı'), miktar: 2.5 }, { id: uid(), tarih: d(47), malzemeId: id('Model astarı / dolgu'), miktar: 2 }, { id: uid(), tarih: d(46), malzemeId: id('Kalıp ayırıcı / wax'), miktar: 0.3 }] };
-  for (const m of [kA, kB]) { S.molds.push(m); await saveMold(m); }
+  // üretim planları (d(n): n gün önce, d(-n): n gün sonra)
+  const elId = ad => el.find(x => x.ad === ad)?.id || '';
+  const st = (tur, bas, bit, extra = {}) => ({ id: uid(), tur, islemId: '', ad: '', segmentId: '', asama: '', bas: d(bas), bit: d(bit), personelId: '', tezgahId: '', durum: 'Tamamlandı', sonuc: '', not: '', ...extra });
+  kA.plan = [
+    st('cnc', 70, 69, { asama: 'model', tezgahId: t[0].id, personelId: pr[3].id }),
+    st('el', 67, 67, { asama: 'model', islemId: elId('Macunlama'), personelId: pr[2].id }),
+    st('el', 66, 66, { asama: 'model', islemId: elId('Astar / boya'), personelId: pr[2].id }),
+    st('el', 65, 65, { asama: 'model', islemId: elId('Polisaj'), personelId: pr[2].id }),
+    st('el', 64, 62, { asama: 'kalip', islemId: elId('FRP kalıp laminasyonu'), personelId: pr[0].id }),
+    st('kk', 59, 59, { asama: 'kalip', sonuc: 'Uygun' }),
+    st('uretim', 45, 45, { asama: 'kalip' })];
+  kB.plan = [
+    st('cnc', 50, 48, { tezgahId: t[1].id, personelId: pr[3].id }),
+    st('el', 47, 47, { islemId: elId('Macunlama'), personelId: pr[2].id }),
+    st('kk', 46, 46, { sonuc: 'Uygun' }),
+    st('uretim', 44, 44),
+    st('el', 3, 2, { islemId: elId('Polisaj'), personelId: pr[2].id, durum: 'Planlandı', not: 'Periyodik bakım' }),
+    st('kk', -1, -1, { durum: 'Planlandı', not: 'Bakım sonrası kontrol' })];
+  // KL-301: parçalı kalıp – bölümler ayrı işlenip birleştiriliyor
+  const pC = { id: uid(), projeId: prA.id, kod: 'KP-110', ad: 'Kabin tavanı', yontemId: yon('El yatırması'), alan: 4.2, fire: '', recineId: id('Polyester reçine'), recineOrani: '', katalizorId: id('MEKP katalizör'), katalizorOrani: 1.5, jelkotId: id('Jelkot'), jelkotGm2: 550, sure: 5,
+    katmanlar: [{ id: uid(), malzemeId: id('Cam elyaf mat CSM 450'), kat: 3, aci: 'Rastgele (mat)', kapsam: 100, not: '' }], sarf: [], not: '' };
+  S.parts.push(pC); await savePart(pC); prA.hedefler[pC.id] = 40; await saveProject(prA);
+  const seg = ['Ön', 'Orta', 'Arka'].map((ad, i) => ({ id: uid(), kod: 'B' + (i + 1), ad, olcu: '1400×900×350 mm', tezgahId: t[i % 2].id, durum: '', not: '' }));
+  const kC = { id: uid(), kod: 'KL-301', ad: 'Kabin tavanı kalıbı', parcaId: pC.id, projeId: prA.id, tip: 'mdf', durum: 'CNC işlemede', malzemeTanim: 'MDF 30 mm, 3 bölüm', baslangic: d(5), omur: 80, not: 'Tezgah ölçüsünü aştığı için 3 bölümde işleniyor', parcali: true, segmentler: seg,
+    cnc: [
+      { id: uid(), segmentId: seg[0].id, tarih: d(4), tezgahId: seg[0].tezgahId, islemId: ops[0].id, takim: 'Ø20 düz', sure: 6, personelId: pr[3].id, not: '' },
+      { id: uid(), segmentId: seg[0].id, tarih: d(3), tezgahId: seg[0].tezgahId, islemId: ops[2].id, takim: 'Ø10 küresel', sure: 8, personelId: pr[3].id, not: '' },
+      { id: uid(), segmentId: seg[1].id, tarih: d(1), tezgahId: seg[1].tezgahId, islemId: ops[0].id, takim: 'Ø20 düz', sure: 7, personelId: pr[3].id, not: '' }],
+    el: [], malzeme: [{ id: uid(), tarih: d(5), malzemeId: id('MDF levha 30 mm'), miktar: 14 }],
+    plan: [
+      st('cnc', 4, 3, { segmentId: seg[0].id, tezgahId: seg[0].tezgahId, personelId: pr[3].id }),
+      st('cnc', 1, -1, { segmentId: seg[1].id, tezgahId: seg[1].tezgahId, personelId: pr[3].id, durum: 'Devam ediyor' }),
+      st('cnc', -2, -3, { segmentId: seg[2].id, tezgahId: seg[2].tezgahId, personelId: pr[3].id, durum: 'Planlandı' }),
+      st('birlesim', -4, -4, { durum: 'Planlandı', personelId: pr[2].id, not: 'Pim + tutkal, ek yerleri macunlanacak' }),
+      st('el', -5, -6, { islemId: elId('Zımparalama'), personelId: pr[2].id, durum: 'Planlandı' }),
+      st('el', -7, -8, { islemId: elId('Macunlama'), personelId: pr[2].id, durum: 'Planlandı' }),
+      st('el', -9, -9, { islemId: elId('Astar / boya'), personelId: pr[2].id, durum: 'Planlandı' }),
+      st('kk', -10, -10, { durum: 'Planlandı' }),
+      st('uretim', -12, -12, { durum: 'Planlandı' })] };
+  for (const m of [kA, kB, kC]) { S.molds.push(m); await saveMold(m); }
   for (let i = 45; i >= 0; i -= 3) {
     for (const [p, k, op] of [[pA, kA, pr[0]], [pB, kB, pr[1]]]) {
       if (p === pB && i % 2) continue;
