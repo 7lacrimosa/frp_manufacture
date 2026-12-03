@@ -6,7 +6,7 @@ function route() {
   if (pageCleanup) { try { pageCleanup(); } catch (e) { console.error(e); } pageCleanup = null; }
   const [name, id] = (location.hash.slice(1) || 'rapor').split('/');
   const fn = Pages[name] || Pages.rapor;
-  const navKey = { parca: 'parcalar', kalip: 'kaliplar', foy: 'parcalar', proje: 'projeler' }[name] || name;
+  const navKey = { parca: 'parcalar', kalip: 'kaliplar', foy: 'parcalar', proje: 'projeler', takvim: 'plan' }[name] || name;
   $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === navKey));
   const main = $('#main');
   main.innerHTML = '';

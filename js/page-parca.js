@@ -49,6 +49,7 @@
           <label>Laminasyon alanı (m²)<input type="number" step="any" data-f="alan" id="alan-in"><small id="alan-not"></small></label>
           <label>Fire oranı (%)<input type="number" step="any" data-f="fire" placeholder="varsayılan: ${fmt(P.genel.fireOrani)}"></label>
           <label>Laminasyon süresi (saat/adet)<input type="number" step="any" data-f="sure"></label>
+          <label>Günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukAdet" placeholder="varsayılan: ${fmt(partDailyCap({}), 2)}"><small>Üretim planında kayıt süresi buna göre hesaplanır</small></label>
           <label>Ağırlık hedefi (kg)<input type="number" step="any" data-f="hedefKg"></label>
         </div>
         <h3>Reçine sistemi ve jelkot</h3>
@@ -187,7 +188,8 @@
       const adet = ps.reduce((s, x) => s + num(x.adet), 0), fire = ps.reduce((s, x) => s + num(x.fireAdet), 0);
       const son = ps.map(x => x.tarih).sort().pop();
       $('#iliski').innerHTML = `<div class="stat-row"><div class="stat"><b>${fmt(adet, 0)}</b><span>Sağlam adet</span></div><div class="stat"><b>${fmt(fire, 0)}</b><span>Fire adet</span></div><div class="stat"><b>${ps.length}</b><span>Üretim kaydı</span></div><div class="stat"><b>${son ? trDate(son) : '—'}</b><span>Son üretim</span></div></div>
-      <h3>Kalıplar</h3>${ms.length ? `<ul class="links">${ms.map(m => `<li><a href="#kalip/${m.id}">${esc(moldLabel(m))}</a> <span class="badge">${esc(m.durum || '')}</span> <span class="muted">${fmt(moldUse(m.id), 0)} kullanım</span>${(m.plan || []).length ? ' ' + qcBadge(m) : ''}</li>`).join('')}</ul>${(() => { const u = partProdStart(p.id); return u ? `<p>Planlanan üretim başlangıcı: <b>${trDate(u.bas)}</b>${stepDone(u) ? ' <span class="pos">✓ başladı</span>' : ''}</p>` : ''; })()}` : '<p class="muted">Bu parçaya bağlı kalıp yok.</p>'}
+      <h3>Kalıplar</h3>${ms.length ? `<ul class="links">${ms.map(m => `<li><a href="#kalip/${m.id}">${esc(moldLabel(m))}</a> <span class="badge">${esc(m.durum || '')}</span> <span class="muted">${fmt(moldUse(m.id), 0)} kullanım</span>${(m.plan || []).length ? ' ' + qcBadge(m) : ''}</li>`).join('')}</ul>${(() => { const u = partSample(p.id), sch = prodSchedule(p.id), nx = sch.find(x => x.bit >= today());
+          return (u ? `<p>Numune parça: <b>${trDate(u.bas)}</b>${stepDone(u) ? ' <span class="pos">✓</span>' : ''}</p>` : '') + (nx ? `<p>Planlı üretim: <b>${trDate(nx.bas)} – ${trDate(sch[sch.length - 1].bit)}</b> <span class="muted">(${fmt(sch.filter(x => x.bit >= today()).reduce((t, x) => t + x.qty, 0), 0)} adet)</span></p>` : ''); })()}` : '<p class="muted">Bu parçaya bağlı kalıp yok.</p>'}
       <button class="btn sm" id="yeni-kalip">+ Bu parça için kalıp oluştur</button>`;
       $('#yeni-kalip').onclick = async () => { const m = newMold(p.id); S.molds.push(m); await saveMold(m); location.hash = '#kalip/' + m.id; };
     }
@@ -329,5 +331,5 @@
 })();
 
 function newMold(parcaId = '') {
-  return { id: uid(), kod: '', ad: 'Yeni kalıp', parcaId, projeId: '', tip: 'mdf', durum: 'Tasarım', malzemeTanim: '', baslangic: today(), omur: '', not: '', cnc: [], el: [], malzeme: [], plan: [], parcali: false, segmentler: [] };
+  return { id: uid(), kod: '', ad: 'Yeni kalıp', parcaId, projeId: '', tip: 'mdf', durum: 'Tasarım', malzemeTanim: '', baslangic: today(), omur: '', not: '', malzeme: [], plan: [], parcali: false, segmentler: [] };
 }

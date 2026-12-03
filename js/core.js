@@ -56,9 +56,18 @@ const PLAN_TURLERI = [
   { v: 'el', t: 'Yüzey işlemi / el işçiliği', c: '#e8a33d' },
   { v: 'birlesim', t: 'Bölüm birleştirme', c: '#14a3a3' },
   { v: 'kk', t: 'Kalite kontrol', c: '#9b6dd6' },
-  { v: 'uretim', t: 'Parça üretimi', c: '#1f9d6b' },
+  { v: 'numune', t: 'Numune parça', c: '#1f9d6b' },
   { v: 'diger', t: 'Diğer', c: '#9aa4b1' }
 ];
+/** Üretim kayıtlarındaki standart işler (Parametreler → İşlem listeleri'nden düzenlenir).
+ * gecikme: dökümden kaç iş günü sonra yapıldığı (0 = aynı gün). k: sabit işin anahtarı */
+const URETIM_IS_VARSAYILAN = () => [
+  { id: uid(), k: 'tamir', ad: 'Kalıp tamiri', gecikme: 0, personelId: '', renk: '#8d6e63' },
+  { id: uid(), k: 'ayirici', ad: 'Ayırıcı uygulaması', gecikme: 0, personelId: '', renk: '#7a9a2e' },
+  { id: uid(), k: 'dokum', ad: 'Parça dökümü', gecikme: 0, personelId: '', renk: '#0f6e4a' },
+  { id: uid(), k: 'trim', ad: 'Trimleme', gecikme: 1, personelId: '', renk: '#c0612b' }
+];
+const GUNLER = [{ v: 1, t: 'Pzt' }, { v: 2, t: 'Sal' }, { v: 3, t: 'Çar' }, { v: 4, t: 'Per' }, { v: 5, t: 'Cum' }, { v: 6, t: 'Cmt' }, { v: 0, t: 'Paz' }];
 const PLAN_DURUMLARI = ['Planlandı', 'Devam ediyor', 'Tamamlandı', 'Ertelendi'];
 const KK_SONUCLARI = ['', 'Uygun', 'Düzeltme gerekli', 'Uygun değil'];
 const planTur = v => PLAN_TURLERI.find(x => x.v === v) || PLAN_TURLERI[PLAN_TURLERI.length - 1];
@@ -135,9 +144,11 @@ function defaultParams() {
   const m = (ad, tur, birim, extra = {}) => ({ id: uid(), ad, tur, birim, fiyat: 0, pb: 'TRY', alanAgirligi: '', kalinlik: '', ...extra });
   return {
     id: 'main',
-    surum: 3,
+    surum: 4,
     dovizler: defaultCurrencies(),
-    genel: { firma: '', temelPB: 'TRY', gosterimPB: 'TRY', iscilikUcreti: 0, iscilikPB: 'TRY', fireOrani: 10, recineOrani: 1.2, katalizorOrani: 1.5, jelkotGm2: 500 },
+    genel: { firma: '', temelPB: 'TRY', gosterimPB: 'TRY', iscilikUcreti: 0, iscilikPB: 'TRY', fireOrani: 10, recineOrani: 1.2, katalizorOrani: 1.5, jelkotGm2: 500, gunlukUretim: 1, calismaGunleri: [1, 2, 3, 4, 5] },
+    takvim: {},
+    uretimIsleri: URETIM_IS_VARSAYILAN(),
     malzemeler: [
       ...Object.entries(MATERIAL_PHYS).map(([ad, x]) => m(ad, x.tur, x.birim, { alanAgirligi: x.aw ?? '', yogunluk: x.rho ?? '', recineOrani: x.ro ?? '', kalinlik: x.t ?? '' })),
       m('Kalıp ayırıcı', 'Sarf', 'lt'),
@@ -187,10 +198,19 @@ async function loadState() {
     p.surum = 3;
     await DB.put('params', p);
   }
+  // v3 → v4: çalışma takvimi ve üretim işleri
+  if (p.surum < 4) {
+    p.uretimIsleri ||= URETIM_IS_VARSAYILAN();
+    p.takvim ||= {};
+    p.genel.calismaGunleri ||= [1, 2, 3, 4, 5];
+    p.surum = 4;
+    await DB.put('params', p);
+  }
   S.params = p;
   S.projects = await DB.getAll('projects');
   S.parts = await DB.getAll('parts');
   S.molds = await DB.getAll('molds');
+  for (const m of S.molds) if (migrateMold(m)) await DB.put('molds', m);
   S.prods = await DB.getAll('productions');
 }
 
@@ -310,13 +330,18 @@ const inRange = (d, f) => (!f || !f.bas || d >= f.bas) && (!f || !f.bit || d <= 
 const cncCost = r => num(r.sure) * machineRate(r.tezgahId);
 const elCost = r => num(r.sure) * personRate(r.personelId);
 const matRowCost = r => num(r.miktar) * matPrice(r.malzemeId);
+/** Plan adımının gerçekleşen maliyeti: CNC → tezgah saat ücreti, diğerleri → personel saat ücreti */
+const stepCost = s => s.tur === 'cnc' ? cncCost(s) : elCost(s);
 
-/** Kalıp maliyetleri; model→FRP kalıplarda "model" ve "kalip" aşamalarına ayrılır */
+/** Kalıp maliyetleri (plan adımlarındaki gerçekleşen saatlerden); model→FRP kalıplarda "model" ve "kalip" aşamalarına ayrılır.
+ * cnc / el dizileri raporlarla uyum için kayıt biçiminde döner. */
 function moldCosts(m, f) {
-  const cnc = (m.cnc || []).filter(r => inRange(r.tarih || '', f));
-  const el = (m.el || []).filter(r => inRange(r.tarih || '', f));
+  const steps = (m.plan || []).filter(s => num(s.sure) && inRange(stepEnd(s) || '', f));
+  const asRow = s => ({ ...s, tarih: stepEnd(s), turId: s.tur === 'el' ? s.islemId : '' });
+  const cnc = steps.filter(s => s.tur === 'cnc').map(asRow);
+  const el = steps.filter(s => s.tur !== 'cnc').map(asRow);
   const mal = (m.malzeme || []).filter(r => inRange(r.tarih || '', f));
-  const sum = (rows, fn) => rows.reduce((s, r) => s + fn(r), 0);
+  const sum = (rows, fn) => rows.reduce((t, r) => t + fn(r), 0);
   const cncSaat = sum(cnc, r => num(r.sure)), cncMal = sum(cnc, cncCost);
   const elSaat = sum(el, r => num(r.sure)), elMal = sum(el, elCost);
   const malMal = sum(mal, matRowCost);
@@ -333,12 +358,65 @@ function moldCosts(m, f) {
   return { cnc, el, mal, cncSaat, cncMal, elSaat, elMal, malMal, top: cncMal + elMal + malMal, stage };
 }
 
-/* ---------- Plan hesapları ---------- */
+/**
+ * Eski kalıp kayıtlarını yeni yapıya taşır (birden çok kez çalıştırılabilir):
+ * ayrı tutulan CNC ve el işçiliği kayıtları tamamlanmış plan adımı olur; eski "parça üretimi / trim / astar" adımları dönüştürülür.
+ * Değişiklik olduysa true döner.
+ */
+function migrateMold(m) {
+  let ch = false;
+  m.plan ||= [];
+  const conv = [
+    ...(m.cnc || []).map(r => ({ id: r.id || uid(), tur: 'cnc', islemId: r.islemId || '', ad: '', segmentId: r.segmentId || '', asama: r.asama || '', bas: r.tarih || '', bit: r.tarih || '', personelId: r.personelId || '', tezgahId: r.tezgahId || '', takim: r.takim || '', sure: r.sure ?? '', durum: 'Tamamlandı', sonuc: '', not: r.not || '' })),
+    ...(m.el || []).map(r => ({ id: r.id || uid(), tur: 'el', islemId: r.turId || '', ad: '', segmentId: '', asama: r.asama || '', bas: r.tarih || '', bit: r.tarih || '', personelId: r.personelId || '', tezgahId: '', takim: '', sure: r.sure ?? '', durum: 'Tamamlandı', sonuc: '', not: r.not || '' }))
+  ];
+  if (conv.length) {
+    // tarih sırasına göre mevcut planın arasına yerleştir
+    conv.sort((a, b) => (a.bas || '').localeCompare(b.bas || ''));
+    conv.forEach(c => { const i = m.plan.findIndex(x => x.bas && c.bas && x.bas > c.bas); if (i < 0) m.plan.push(c); else m.plan.splice(i, 0, c); });
+    ch = true;
+  }
+  if (m.cnc || m.el) { delete m.cnc; delete m.el; ch = true; }
+  m.plan.forEach(x => {
+    if (x.tur === 'uretim') { x.tur = 'numune'; if (!x.ad) x.ad = ''; x.bit = x.bas; ch = true; }
+    if (x.tur === 'trim' || x.tur === 'pastar') { x.ad ||= x.tur === 'trim' ? 'Numune trimleme' : 'Numune astarlama'; x.tur = 'el'; ch = true; }
+  });
+  return ch;
+}
+
+/* ---------- Tarih ve çalışma takvimi ----------
+ * Haftalık çalışma günleri: genel.calismaGunleri (0 = pazar). İstisnalar params.takvim[tarih]:
+ * { tum: true/false } tüm atölye için, { p: { personelId: true/false } } kişiye özel. Kişiye özel ayar önce gelir. */
 const dParse = s => Date.parse(s + 'T00:00:00Z');
 const addDays = (s, n) => { const d = new Date(dParse(s)); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const dayDiff = (a, b) => Math.round((dParse(b) - dParse(a)) / 864e5);
+const weekDay = s => new Date(dParse(s)).getUTCDay();
+const workWeek = () => S.params.genel.calismaGunleri || [1, 2, 3, 4, 5];
+/** Atölyenin o gün için ayarı (kişi dikkate alınmadan) */
+function shopWorks(d) { const t = S.params.takvim?.[d]; return t && t.tum !== undefined ? !!t.tum : workWeek().includes(weekDay(d)); }
+/** Kişi (boşsa atölye) o gün çalışıyor mu? */
+function isWorkday(d, pid) {
+  const t = S.params.takvim?.[d];
+  if (pid && t?.p && t.p[pid] !== undefined) return !!t.p[pid];
+  return shopWorks(d);
+}
+/** d veya sonrasındaki ilk çalışma günü */
+function nextWorkday(d, pid) { let x = d; for (let i = 0; i < 400; i++) { if (isWorkday(x, pid)) return x; x = addDays(x, 1); } return d; }
+function prevWorkday(d, pid) { let x = d; for (let i = 0; i < 400; i++) { if (isWorkday(x, pid)) return x; x = addDays(x, -1); } return d; }
+/** start'tan itibaren n iş günü süren işin son günü */
+function addWorkDays(start, n, pid) { let x = nextWorkday(start, pid); for (let i = 1; i < Math.max(1, n); i++) x = nextWorkday(addDays(x, 1), pid); return x; }
+/** Tarihi n iş günü ileri (n < 0 ise geri) kaydırır */
+function shiftWork(d, n, pid) {
+  let x = n >= 0 ? nextWorkday(d, pid) : prevWorkday(d, pid);
+  for (let i = 0; i < Math.abs(n); i++) x = n > 0 ? nextWorkday(addDays(x, 1), pid) : prevWorkday(addDays(x, -1), pid);
+  return x;
+}
+function countWorkDays(a, b, pid) { let c = 0; for (let x = a, i = 0; x <= b && i < 800; x = addDays(x, 1), i++) if (isWorkday(x, pid)) c++; return c; }
+
+/* ---------- Plan hesapları ---------- */
 const stepEnd = s => s.bit && s.bit >= s.bas ? s.bit : s.bas;
-const stepDays = s => s.bas ? dayDiff(s.bas, stepEnd(s)) + 1 : 0;
+/** Adımın süresi (sorumlu kişinin iş günü olarak) */
+const stepDays = s => s.bas ? Math.max(1, countWorkDays(s.bas, stepEnd(s), s.personelId)) : 0;
 const stepDone = s => s.durum === 'Tamamlandı';
 /** Bitiş tarihi geçmiş ama tamamlanmamış adım */
 const stepLate = s => !stepDone(s) && s.durum !== 'Ertelendi' && !!s.bas && stepEnd(s) < today();
@@ -348,7 +426,7 @@ const segLabel = g => g ? (g.kod || g.ad || 'Bölüm') : '';
 function stepName(m, s, withSeg = true) {
   const P = S.params;
   const isl = s.tur === 'cnc' ? byId(P.cncIslemleri, s.islemId) : s.tur === 'el' ? byId(P.elIscilikTurleri, s.islemId) : null;
-  let n = isl ? isl.ad : (s.tur === 'uretim' ? 'Üretim başlangıcı' : planTur(s.tur).t);
+  let n = isl ? isl.ad : planTur(s.tur).t;
   if (s.tur === 'cnc' && isl) n = 'CNC · ' + n;
   if (s.ad) n = s.ad;
   const g = withSeg && segOf(m, s.segmentId);
@@ -371,9 +449,9 @@ function moldQC(m) {
 }
 /** Sıradaki (tamamlanmamış) plan adımı */
 const moldNextStep = m => sortSteps((m.plan || []).filter(s => !stepDone(s) && s.bas))[0] || null;
-/** Parçanın planlanan üretim başlangıcı (kalıp planlarındaki "Parça üretimi" adımlarından) */
-function partProdStart(partId) {
-  const st = S.molds.filter(m => m.parcaId === partId).flatMap(m => (m.plan || []).filter(s => s.tur === 'uretim' && s.bas));
+/** Parçanın numune adımı (kalıp planlarından) */
+function partSample(partId) {
+  const st = S.molds.filter(m => m.parcaId === partId).flatMap(m => (m.plan || []).filter(s => s.tur === 'numune' && s.bas));
   return sortSteps(st)[0] || null;
 }
 /** Parçalı kalıpta bir bölümün durumu: plandaki adımlarından türetilir */
@@ -383,10 +461,50 @@ function segStatus(m, g) {
   const join = (m.plan || []).filter(s => s.tur === 'birlesim' && (!s.segmentId || s.segmentId === g.id));
   if (join.length && join.every(stepDone)) return 'Birleştirildi';
   if (st.length && st.every(stepDone)) return 'İşlendi';
-  if (st.some(s => s.durum === 'Devam ediyor' || stepDone(s)) || (m.cnc || []).some(r => r.segmentId === g.id)) return 'İşlemede';
+  if (st.some(s => s.durum === 'Devam ediyor' || stepDone(s)) || st.some(s => num(s.sure))) return 'İşlemede';
   return 'Bekliyor';
 }
 
+/** Parçanın günlük üretim kapasitesi (adet/gün): parçaya özel değer → genel varsayılan → 1 */
+const partDailyCap = p => num(p?.gunlukAdet) || num(S.params.genel.gunlukUretim) || 1;
+/** Kaydın işleri: kayıtta tanımlıysa onlar, yoksa standart işlerin tamamı (varsayılan personelle) */
+function recTasks(r) {
+  const L = S.params.uretimIsleri || [];
+  const list = r.isler ? r.isler.map(x => ({ ...x, is: byId(L, x.isId) })).filter(x => x.is) : L.map(is => ({ isId: is.id, personelId: is.personelId || '', is }));
+  // döküm işinin personeli kaydın operatörüdür
+  list.forEach(x => { if (x.is.k === 'dokum') x.personelId = r.personelId || x.personelId; });
+  return list;
+}
+/**
+ * Üretim kayıtlarını çalışma takvimine yayar. Her parça için kayıtlar tarih sırasıyla art arda dizilir:
+ * döküm günleri = (sağlam + fire) / günlük kapasite kadar, operatörün çalıştığı günlerdir; önceki kaydın dökümü bitmeden başlamaz.
+ * Diğer işler her döküm gününden "gecikme" kadar iş günü sonra, kendi personelinin çalıştığı ilk güne düşer.
+ */
+function prodSchedule(partId) {
+  const p = part(partId), cap = partDailyCap(p);
+  let next = '';
+  return S.prods.filter(r => r.parcaId === partId && r.tarih && num(r.adet) + num(r.fireAdet) > 0)
+    .sort((a, b) => a.tarih.localeCompare(b.tarih))
+    .map(r => {
+      const qty = num(r.adet) + num(r.fireAdet), n = Math.max(1, Math.ceil(qty / cap));
+      let x = nextWorkday(next && next > r.tarih ? next : r.tarih, r.personelId);
+      const days = [];
+      for (let i = 0; i < n; i++) { days.push(x); x = nextWorkday(addDays(x, 1), r.personelId); }
+      next = addDays(days[days.length - 1], 1);
+      const tasks = recTasks(r).map(t => {
+        const g = num(t.is.gecikme);
+        const td = [...new Set(days.map(d => g ? shiftWork(addDays(d, 1), g - 1, t.personelId) : nextWorkday(d, t.personelId)))].sort();
+        return { ...t, days: td };
+      });
+      return { r, qty, n, days, bas: days[0], bit: days[days.length - 1], tasks };
+    });
+}
+/** Ardışık günleri parçalara ayırır: ['01','02','04'] → [['01','02'],['04']] */
+function dayRuns(days) {
+  const out = [];
+  days.forEach(d => { const l = out[out.length - 1]; if (l && addDays(l[l.length - 1], 1) === d) l.push(d); else out.push([d]); });
+  return out;
+}
 const moldUse = id => S.prods.filter(p => p.kalipId === id).reduce((s, p) => s + num(p.adet) + num(p.fireAdet), 0);
 
 /* ---------- Arayüz yardımcıları ---------- */

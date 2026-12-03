@@ -26,6 +26,7 @@
       <label>Yedek reçine / elyaf oranı<input type="number" step="any" data-f="recineOrani"><small>Yöntemde ve elyafta oran yoksa kullanılır</small></label>
       <label>Katalizör oranı (reçinenin %'si)<input type="number" step="any" data-f="katalizorOrani"></label>
       <label>Jelkot sarfiyatı (g/m²)<input type="number" step="any" data-f="jelkotGm2"></label>
+      <label>Günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukUretim"><small>Parçada ayrıca girilmemişse üretim planında kullanılır</small></label>
     </div>
     <p class="hint">Bu değerler parça kartında ayrıca belirtilmediği sürece varsayılan olarak kullanılır.</p>
   </section>
@@ -66,6 +67,9 @@
       <div><h2>Kalıp el işçiliği türleri</h2><div id="ed-el"></div></div>
       <div><h2>Üretim yöntemleri</h2><p class="hint">Reçine/elyaf oranı girilen yöntemlerde (infüzyon, RTM…) bu oran tüm elyaflara uygulanır; boş bırakılırsa (el yatırması) her elyafın kendi oranı kullanılır.</p><div id="ed-yon"></div></div>
     </div>
+    <h2 style="margin-top:22px">Üretim kayıtlarındaki standart işler</h2>
+    <p class="hint">Her üretim kaydına bu işler eklenir ve Üretim Planı'nda personele göre paralel gösterilir. <b>Gecikme</b>: işin dökümden kaç iş günü sonra yapıldığı (0 = döküm günü, trimleme için genelde 1). <b>Varsayılan personel</b> yeni kayıtlarda otomatik seçilir. “Parça dökümü” işinin personeli kaydın operatörüdür.</p>
+    <div id="ed-uis"></div>
   </section>
 
   <section class="card tab hidden" data-tab="veri">
@@ -156,6 +160,18 @@
   const simple = (id, rows, label) => rowEditor($(id), { rows, onChange: save, addLabel: label, newRow: () => ({ id: uid(), ad: '' }), fields: [{ key: 'ad', label: 'Ad' }] });
   simple('#ed-cnc', P.cncIslemleri, 'İşlem ekle');
   simple('#ed-el', P.elIscilikTurleri, 'Tür ekle');
+  P.uretimIsleri ||= URETIM_IS_VARSAYILAN();
+  eds.push(rowEditor($('#ed-uis'), {
+    rows: P.uretimIsleri, onChange: save, addLabel: 'İş ekle', reorder: true,
+    newRow: () => ({ id: uid(), ad: '', gecikme: 0, personelId: '', renk: '#607d8b' }),
+    fields: [
+      { key: 'renk', label: 'Renk', type: 'color', w: '50px' },
+      { key: 'ad', label: 'İş', ph: 'ör. Parça astarlama' },
+      { key: 'gecikme', label: 'Gecikme (iş günü)', type: 'number', w: '130px' },
+      { key: 'personelId', label: 'Varsayılan personel', type: 'select', options: () => [{ v: '', t: '— atanmadı —' }, ...P.personel.map(x => ({ v: x.id, t: x.ad }))] },
+      { key: 'k', label: '', type: 'calc', calc: r => r.k === 'dokum' ? '<span class="badge">operatör = kayıttaki operatör</span>' : '' }
+    ]
+  }));
   rowEditor($('#ed-yon'), {
     rows: P.yontemler, onChange: save, addLabel: 'Yöntem ekle', newRow: () => ({ id: uid(), ad: '', recineOrani: '' }),
     fields: [{ key: 'ad', label: 'Ad' }, { key: 'recineOrani', label: 'Reçine/elyaf', type: 'number', ph: 'elyafa göre', w: '110px' }]
@@ -281,43 +297,49 @@ async function loadDemo() {
   // üretim planları (d(n): n gün önce, d(-n): n gün sonra)
   const elId = ad => el.find(x => x.ad === ad)?.id || '';
   const st = (tur, bas, bit, extra = {}) => ({ id: uid(), tur, islemId: '', ad: '', segmentId: '', asama: '', bas: d(bas), bit: d(bit), personelId: '', tezgahId: '', durum: 'Tamamlandı', sonuc: '', not: '', ...extra });
+  // ayrı CNC / el işçiliği kayıtları migrateMold ile plan adımına dönüşür; burada yalnızca kalite kontrol ve numune eklenir
   kA.plan = [
-    st('cnc', 70, 69, { asama: 'model', tezgahId: t[0].id, personelId: pr[3].id }),
-    st('el', 67, 67, { asama: 'model', islemId: elId('Macunlama'), personelId: pr[2].id }),
-    st('el', 66, 66, { asama: 'model', islemId: elId('Astar / boya'), personelId: pr[2].id }),
-    st('el', 65, 65, { asama: 'model', islemId: elId('Polisaj'), personelId: pr[2].id }),
-    st('el', 64, 62, { asama: 'kalip', islemId: elId('FRP kalıp laminasyonu'), personelId: pr[0].id }),
-    st('kk', 59, 59, { asama: 'kalip', sonuc: 'Uygun' }),
-    st('uretim', 45, 45, { asama: 'kalip' })];
+    st('kk', 59, 59, { asama: 'kalip', sonuc: 'Uygun', personelId: pr[2].id }),
+    st('numune', 58, 58, { asama: 'kalip', personelId: pr[0].id })];
   kB.plan = [
-    st('cnc', 50, 48, { tezgahId: t[1].id, personelId: pr[3].id }),
-    st('el', 47, 47, { islemId: elId('Macunlama'), personelId: pr[2].id }),
-    st('kk', 46, 46, { sonuc: 'Uygun' }),
-    st('uretim', 44, 44),
+    st('kk', 46, 46, { sonuc: 'Uygun', personelId: pr[2].id }),
+    st('numune', 45, 45, { personelId: pr[0].id }),
     st('el', 3, 2, { islemId: elId('Polisaj'), personelId: pr[2].id, durum: 'Planlandı', not: 'Periyodik bakım' }),
-    st('kk', -1, -1, { durum: 'Planlandı', not: 'Bakım sonrası kontrol' })];
+    st('kk', -1, -1, { durum: 'Planlandı', personelId: pr[2].id, not: 'Bakım sonrası kontrol' })];
   // KL-301: parçalı kalıp – bölümler ayrı işlenip birleştiriliyor
   const pC = { id: uid(), projeId: prA.id, kod: 'KP-110', ad: 'Kabin tavanı', yontemId: yon('El yatırması'), alan: 4.2, fire: '', recineId: id('Polyester reçine'), recineOrani: '', katalizorId: id('MEKP katalizör'), katalizorOrani: 1.5, jelkotId: id('Jelkot'), jelkotGm2: 550, sure: 5,
     katmanlar: [{ id: uid(), malzemeId: id('Cam elyaf mat CSM 450'), kat: 3, aci: 'Rastgele (mat)', kapsam: 100, not: '' }], sarf: [], not: '' };
   S.parts.push(pC); await savePart(pC); prA.hedefler[pC.id] = 40; await saveProject(prA);
   const seg = ['Ön', 'Orta', 'Arka'].map((ad, i) => ({ id: uid(), kod: 'B' + (i + 1), ad, olcu: '1400×900×350 mm', tezgahId: t[i % 2].id, durum: '', not: '' }));
   const kC = { id: uid(), kod: 'KL-301', ad: 'Kabin tavanı kalıbı', parcaId: pC.id, projeId: prA.id, tip: 'mdf', durum: 'CNC işlemede', malzemeTanim: 'MDF 30 mm, 3 bölüm', baslangic: d(5), omur: 80, not: 'Tezgah ölçüsünü aştığı için 3 bölümde işleniyor', parcali: true, segmentler: seg,
-    cnc: [
-      { id: uid(), segmentId: seg[0].id, tarih: d(4), tezgahId: seg[0].tezgahId, islemId: ops[0].id, takim: 'Ø20 düz', sure: 6, personelId: pr[3].id, not: '' },
-      { id: uid(), segmentId: seg[0].id, tarih: d(3), tezgahId: seg[0].tezgahId, islemId: ops[2].id, takim: 'Ø10 küresel', sure: 8, personelId: pr[3].id, not: '' },
-      { id: uid(), segmentId: seg[1].id, tarih: d(1), tezgahId: seg[1].tezgahId, islemId: ops[0].id, takim: 'Ø20 düz', sure: 7, personelId: pr[3].id, not: '' }],
-    el: [], malzeme: [{ id: uid(), tarih: d(5), malzemeId: id('MDF levha 30 mm'), miktar: 14 }],
+    malzeme: [{ id: uid(), tarih: d(5), malzemeId: id('MDF levha 30 mm'), miktar: 14 }],
     plan: [
-      st('cnc', 4, 3, { segmentId: seg[0].id, tezgahId: seg[0].tezgahId, personelId: pr[3].id }),
-      st('cnc', 1, -1, { segmentId: seg[1].id, tezgahId: seg[1].tezgahId, personelId: pr[3].id, durum: 'Devam ediyor' }),
-      st('cnc', -2, -3, { segmentId: seg[2].id, tezgahId: seg[2].tezgahId, personelId: pr[3].id, durum: 'Planlandı' }),
+      st('cnc', 4, 3, { segmentId: seg[0].id, tezgahId: seg[0].tezgahId, personelId: pr[3].id, islemId: ops[0].id, takim: 'Ø20 düz + Ø10 küresel', sure: 14 }),
+      st('cnc', 1, -1, { segmentId: seg[1].id, tezgahId: seg[1].tezgahId, personelId: pr[3].id, islemId: ops[0].id, sure: 7, durum: 'Devam ediyor' }),
+      st('cnc', -2, -3, { segmentId: seg[2].id, tezgahId: seg[2].tezgahId, personelId: pr[3].id, durum: 'Planlandı', paralel: false }),
       st('birlesim', -4, -4, { durum: 'Planlandı', personelId: pr[2].id, not: 'Pim + tutkal, ek yerleri macunlanacak' }),
       st('el', -5, -6, { islemId: elId('Zımparalama'), personelId: pr[2].id, durum: 'Planlandı' }),
       st('el', -7, -8, { islemId: elId('Macunlama'), personelId: pr[2].id, durum: 'Planlandı' }),
       st('el', -9, -9, { islemId: elId('Astar / boya'), personelId: pr[2].id, durum: 'Planlandı' }),
       st('kk', -10, -10, { durum: 'Planlandı' }),
-      st('uretim', -12, -12, { durum: 'Planlandı' })] };
-  for (const m of [kA, kB, kC]) { S.molds.push(m); await saveMold(m); }
+      st('numune', -11, -11, { durum: 'Planlandı', personelId: pr[0].id })] };
+  // KL-301'in açık adımlarını atölye takvimine göre art arda diz (süreler iş günü olarak korunur)
+  { let end = '';
+    kC.plan.forEach(x => { if (stepDone(x) || x.durum === 'Devam ediyor') { end = stepEnd(x); return; } const g = dayDiff(x.bas, stepEnd(x)) + 1; x.bas = nextWorkday(addDays(end, 1), ''); x.bit = addWorkDays(x.bas, g, ''); end = x.bit; }); }
+  for (const m of [kA, kB, kC]) { migrateMold(m); S.molds.push(m); await saveMold(m); }
+  // standart üretim işlerinin varsayılan personeli ve örnek takvim istisnaları
+  const ui = k => P.uretimIsleri.find(x => x.k === k);
+  if (ui('tamir') && !ui('tamir').personelId) ui('tamir').personelId = pr[2].id;
+  if (ui('ayirici') && !ui('ayirici').personelId) ui('ayirici').personelId = pr[1].id;
+  if (ui('dokum') && !ui('dokum').personelId) ui('dokum').personelId = pr[0].id;
+  if (ui('trim') && !ui('trim').personelId) ui('trim').personelId = pr[1].id;
+  const sat = (() => { let x = today(); while (weekDay(x) !== 6) x = addDays(x, 1); return addDays(x, 7); })();
+  P.takvim[sat] = { tum: true }; // gelecek haftanın cumartesisi mesai
+  P.takvim[addDays(sat, -2)] = { p: { [pr[1].id]: false } }; // Mehmet o perşembe izinli
+  await saveParams();
+  pA.gunlukAdet = 2; await savePart(pA); // kaput: günde 2 adet
+  { const rec = { id: uid(), tarih: d(-12), projeId: prA.id, parcaId: pC.id, kalipId: kC.id, adet: 10, fireAdet: 0, personelId: pr[0].id, sure: 50, lot: '', fireNedeni: '', not: 'Planlanan ilk parti', kullanim: [], isler: P.uretimIsleri.map(x => ({ isId: x.id, personelId: x.personelId })) };
+    S.prods.push(rec); await saveProd(rec); }
   for (let i = 45; i >= 0; i -= 3) {
     for (const [p, k, op] of [[pA, kA, pr[0]], [pB, kB, pr[1]]]) {
       if (p === pB && i % 2) continue;
