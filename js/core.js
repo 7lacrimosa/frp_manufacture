@@ -476,13 +476,16 @@ function segStatus(m, g) {
 }
 
 /** Parçanın günlük üretim kapasitesi (adet/gün): parçaya özel değer → genel varsayılan → 1 */
-const partDailyCap = p => num(p?.gunlukAdet) || num(S.params.genel.gunlukUretim) || 1;
+/** Döküm süresine göre otomatik günlük üretim: günlük mesai (ör. 9 sa) ÷ döküm süresi, aşağı yuvarlanır, en az 1 (ör. 9 ÷ 4 = 2 adet) */
+const autoDailyCap = p => Math.max(1, Math.floor(gunlukSaat() / Math.max(0.05, taskHours({ k: 'dokum' }, p)) + 1e-6));
+/** Kalıp başına günlük üretim: parçada elle girilmişse o, yoksa döküm süresinden otomatik */
+const partDailyCap = p => num(p?.gunlukAdet) || autoDailyCap(p);
 /** Kalıp adedi: MDF model → FRP kalıp yönteminde modelden alınan FRP kalıp sayısı, diğerlerinde 1 */
 const moldCopies = m => m && m.tip === 'model-frp' ? Math.max(1, Math.round(num(m.kopyaAdedi)) || 1) : 1;
 /** Üretim kaydında aynı anda kullanılan kalıp sayısı (eski kayıtlarda 1) */
 const recMolds = r => Math.max(1, Math.round(num(r.kalipSayisi)) || 1);
-/** Kaydın günlük kapasitesi = kalıp başına günlük üretim × kullanılan kalıp sayısı */
-const recCap = r => partDailyCap(part(r.parcaId)) * recMolds(r);
+/** Kaydın günlük kapasitesi = kalıp başına günlük üretim × kullanılan kalıp sayısı; ancak bir günde mesaiye sığan döküm sayısını aşmaz */
+const recCap = r => { const p = part(r.parcaId); return Math.min(partDailyCap(p) * recMolds(r), Math.max(partDailyCap(p), autoDailyCap(p))); };
 /** Kalıbın toplam ömrü (baskı): tek kalıp ömrü × kalıp adedi */
 const moldLife = m => num(m.omur) * moldCopies(m);
 /* ---------- Montaj parçaları ve parçaya özel ek üretim adımları ----------

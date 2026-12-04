@@ -26,7 +26,7 @@
       <label>Yedek reçine / elyaf oranı<input type="number" step="any" data-f="recineOrani"><small>Yöntemde ve elyafta oran yoksa kullanılır</small></label>
       <label>Katalizör oranı (reçinenin %'si)<input type="number" step="any" data-f="katalizorOrani"></label>
       <label>Jelkot sarfiyatı (g/m²)<input type="number" step="any" data-f="jelkotGm2"></label>
-      <label>Kalıp başına günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukUretim"><small>Parçada ayrıca girilmemişse kullanılır; kullanılan kalıp sayısıyla çarpılır</small></label>
+      <div class="info-box"><span>Günlük üretim her parça için otomatik hesaplanır: <b>günlük mesai ÷ parçanın döküm süresi</b> (ör. 9 sa ÷ 4 sa = günde 2 adet). Günlük mesai <a href="#takvim">Çalışma Takvimi</a>'nden ayarlanır; parça kartında elle sınır girilebilir.</span></div>
     </div>
     <p class="hint">Bu değerler parça kartında ayrıca belirtilmediği sürece varsayılan olarak kullanılır.</p>
   </section>

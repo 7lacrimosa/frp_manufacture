@@ -53,7 +53,7 @@
           <label class="only-tekil">Laminasyon süresi (saat/adet)<input type="number" step="any" data-f="sure"></label>
           <label class="only-tekil">Döküm süresi (saat/adet)<input type="number" step="any" min="0" data-f="dokumSaat" id="dokum-in"><small>Üretim planında parça üretiminin kaç saat süreceği; kalıp tamiri ve ayırıcı uygulaması bu sürenin içindedir (operatör bu sürede başka iş yapmaz)</small></label>
           <label class="only-tekil">Kür / kalıpta bekleme (saat)<input type="number" step="any" min="0" data-f="kurSaat" placeholder="boş: ertesi iş günü"><small>Dökümden sonra kalıptan çıkarma, trimleme ve kalıbın tekrar kullanımı için bekleme</small></label>
-          <label class="only-tekil">Kalıp başına günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukAdet" placeholder="varsayılan: ${fmt(partDailyCap({}), 2)}"><small>Birden çok kalıpla üretimde kalıp sayısıyla çarpılır</small></label>
+          <label class="only-tekil">Kalıp başına günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukAdet" id="gun-in"><small id="gun-not"></small></label>
           <label class="only-tekil">Ağırlık hedefi (kg)<input type="number" step="any" data-f="hedefKg"></label>
         </div>
         <h3 class="only-tekil">Reçine sistemi ve jelkot</h3>
@@ -131,7 +131,7 @@
     const setKind = () => { el.classList.toggle('is-montaj', isAssembly(p)); el.classList.toggle('is-tekil', !isAssembly(p)); };
     bindForm(el, p, k => {
       if (k === 'projeId') projLink();
-      if (k === 'sure' || k === 'dokumSaat') drawSure();
+      if (k === 'sure' || k === 'dokumSaat' || k === 'gunlukAdet') drawSure();
       if (k === 'montaj') {
         p.montaj = !!p.montaj; p.bilesenler ||= [];
         // tekil parçada birleştirme adımı olmaz
@@ -201,6 +201,9 @@
       p.isSure ||= {};
       const L = (S.params.uretimIsleri || []).filter(is => !inDokum(is));
       $('#dokum-in').placeholder = num(p.sure) ? `boş: laminasyon süresi (${fmt(p.sure, 2)})` : 'ör. 3';
+      const ds = taskHours({ k: 'dokum' }, p), au = autoDailyCap(p);
+      $('#gun-in').placeholder = `otomatik: ${fmt(au, 0)}`;
+      $('#gun-not').innerHTML = `Boş bırakılırsa günlük mesai ÷ döküm süresi: ${fmt(gunlukSaat(), 2)} sa ÷ ${fmt(ds, 2)} sa = <b>${fmt(au, 0)} adet/gün</b>${num(p.gunlukAdet) ? ` · <span class="neg">elle ${fmt(p.gunlukAdet, 2)} girilmiş, otomatik hesap kullanılmıyor</span>` : ''}. Birden çok kalıpla üretimde kalıp sayısıyla çarpılır, ama günlük mesaiye sığan döküm sayısını aşmaz.`;
       $('#is-sure').innerHTML = `<h3 style="margin-top:0">Standart iş süreleri (saat/adet)</h3><div class="form-grid g4">${L.map(is => is.k === 'dokum'
         ? `<label>${esc(is.ad)}<input type="number" disabled value="${fmt(taskHours(is, p), 2)}"><small>yukarıdaki döküm süresi</small></label>`
         : `<label>${esc(is.ad)}<input type="number" step="any" min="0" data-is="${is.id}" value="${esc(p.isSure[is.id] ?? '')}" placeholder="varsayılan: ${fmt(num(is.saat) || 0.5, 2)}"></label>`).join('')}</div>
