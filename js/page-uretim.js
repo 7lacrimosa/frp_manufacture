@@ -70,11 +70,10 @@
       tasks = taskDefs(part(r.parcaId)).map(is => {
         const x = r.isler ? r.isler.find(y => y.isId === is.id) : null, o = prev.find(t => t.is.id === is.id);
         const on = o ? o.on : r.isler ? (x ? !x.kapali : !!is.ek) : true;
-        return { is, on: is.k === 'dokum' || on, bas: o ? o.bas : x?.bas || '', kisiler: o ? o.kisiler : [...(x?.kisiler || [])], personelId: is.k === 'dokum' ? (r.personelId || is.personelId || '') : o ? o.personelId : (x ? x.personelId : is.personelId || '') };
+        return { is, on: is.k === 'dokum' || on, bas: o ? o.bas : x?.bas || '', personelId: is.k === 'dokum' ? (r.personelId || is.personelId || '') : o ? o.personelId : (x ? x.personelId : is.personelId || '') };
       });
     };
-    /** kisiler: 2. ve sonraki kalıp hatlarının personeli (boş → 1. hattaki kişi) */
-    const islerOf = () => tasks.map(t => { const ks = (t.kisiler || []).slice(0, recMolds(r)).map((v, k) => k ? v || '' : ''); return { isId: t.is.id, personelId: t.personelId, ...(ks.some(Boolean) ? { kisiler: ks } : {}), ...(t.on ? {} : { kapali: true }), ...(t.bas && t.on ? { bas: t.bas } : {}) }; });
+    const islerOf = () => tasks.map(t => ({ isId: t.is.id, personelId: t.personelId, ...(t.on ? {} : { kapali: true }), ...(t.bas && t.on ? { bas: t.bas } : {}) }));
     buildTasks();
     const fillParts = () => {
       const ps = [...S.parts].sort((a, b) => (projCode(a.projeId) + a.kod).localeCompare(projCode(b.projeId) + b.kod, 'tr'));
@@ -90,25 +89,16 @@
         $('#pk-info', body).innerHTML = `<div><span>Proje</span><b>${r.projeId ? esc(projLabel(project(r.projeId))) : '—'}</b></div><div><span>Montaj</span><b>${partComps(p).map(b => esc(part(b.parcaId).kod || part(b.parcaId).ad) + (compQty(b) > 1 ? ' ×' + compQty(b) : '')).join(' + ') || '<span class="muted">bileşen tanımlanmamış</span>'}</b></div>`;
         return;
       }
-      const all = partSlots(r.parcaId);
-      let sel = recSlots(r).map(x => x.key).filter(k => all.some(a => a.key === k));
-      if (!sel.length && all.length) { const m0 = all.some(a => a.kalipId === r.kalipId) ? r.kalipId : all[0].kalipId; sel = all.filter(a => a.kalipId === m0).map(a => a.key); }
-      const setSel = keys => {
-        if (keys.length) { r.kaliplar = keys; r.kalipId = keys[0].split('#')[0]; r.kalipSayisi = keys.length; }
-        else { delete r.kaliplar; r.kalipId = ''; delete r.kalipSayisi; }
-      };
-      setSel(sel);
-      const cap = partDailyCap(p);
+      const ms = S.molds.filter(m => m.parcaId === r.parcaId);
+      if (!ms.some(m => m.id === r.kalipId)) { r.kalipId = ms[0]?.id || ''; r.kalipSayisi = moldCopies(mold(r.kalipId)); }
+      const copies = moldCopies(mold(r.kalipId));
+      if (recMolds(r) > copies) r.kalipSayisi = copies;
       $('#pk-info', body).innerHTML = p ? `<div><span>Proje</span><b>${r.projeId ? esc(projLabel(project(r.projeId))) : '—'}</b></div>
-        <div><span>Kalıp${all.length > 1 ? 'lar' : ''}</span>${all.length > 1 ? `<div class="slot-sel">${all.map(a => `<label class="chk"><input type="checkbox" data-slot="${esc(a.key)}" ${sel.includes(a.key) ? 'checked' : ''}> ${esc(a.ad)}</label>`).join('')}</div>` : `<b>${all.length ? esc(all[0].ad) : '<span class="muted">parçaya bağlı kalıp yok</span>'}</b>`}</div>
-        ${all.length > 1 ? `<div><span>Kapasite</span><b class="nw">${fmt(cap * sel.length, 2)} adet/gün</b> <small class="muted">(${sel.length} kalıp × ${fmt(cap, 2)})</small><small class="muted">${sel.length > 1 ? 'Kalıplar paralel dökülür; aşağıda her kalıba ayrı kişi atanabilir' : 'Birden çok kalıp seçilirse aynı gün paralel üretilir'}</small></div>` : ''}`
+        <div><span>Kalıp</span>${ms.length > 1 ? `<select id="k-sel">${opts(ms, r.kalipId, { label: moldLabel, empty: null })}</select>` : `<b>${ms.length ? esc(moldLabel(ms[0])) : '<span class="muted">parçaya bağlı kalıp yok</span>'}</b>`}</div>
+        ${copies > 1 ? `<div><span>Kullanılan</span><select id="ks-sel" style="width:auto">${Array.from({ length: copies }, (_, i) => `<option value="${i + 1}" ${recMolds(r) === i + 1 ? 'selected' : ''}>${i + 1} kalıp</option>`).join('')}</select><small class="muted">${copies} FRP kalıp var</small></div>` : ''}`
         : '<span class="muted">Parça seçildiğinde proje ve kalıp otomatik gelir.</span>';
-      $('#pk-info', body).onchange = e => {
-        if (!e.target.dataset.slot) return;
-        const keys = [...body.querySelectorAll('[data-slot]')].filter(c => c.checked).map(c => c.dataset.slot);
-        if (!keys.length) { e.target.checked = true; return toast('En az bir kalıp seçili olmalı', 'err'); }
-        setSel(keys); fillMolds(); drawTasks();
-      };
+      const k = $('#k-sel', body); if (k) k.onchange = () => { r.kalipId = k.value; r.kalipSayisi = moldCopies(mold(r.kalipId)); fillMolds(); drawTasks(); };
+      const ks = $('#ks-sel', body); if (ks) ks.onchange = () => { r.kalipSayisi = +ks.value; drawTasks(); };
     };
     /** Önizleme: kayıt (ve montajsa bileşen kayıtları) geçici olarak eklenip tüm plan ve stok yeniden hesaplanır */
     const preview = () => {
@@ -138,19 +128,22 @@
     const drawTasks = () => {
       const p = part(r.parcaId), qty = num(r.adet) + num(r.fireAdet);
       const mnt = isAssembly(p), pv = p && r.tarih && qty ? preview() : null, x = pv?.res;
-      const lines = mnt ? [] : recSlots(r);
-      $('#isler', body).innerHTML = `<table class="grid task-tbl"><thead><tr><th style="width:30px"></th><th>İş</th><th class="r">Süre</th><th style="width:${!mnt && recMolds(r) > 1 ? 260 : 190}px">Personel${!mnt && recMolds(r) > 1 ? ' <span class="muted small">(kalıp başına)</span>' : ''}</th><th style="width:150px" title="Boş bırakılırsa önceki işin bitişine göre hesaplanır">En erken başlangıç</th><th>Planlanan</th></tr></thead><tbody>
+      $('#isler', body).innerHTML = `<table class="grid task-tbl"><thead><tr><th style="width:30px"></th><th>İş</th><th class="r">Süre</th><th style="width:190px">Personel</th><th style="width:150px" title="Boş bırakılırsa önceki işin bitişine göre hesaplanır">En erken başlangıç</th><th>Planlanan</th></tr></thead><tbody>
         ${tasks.map((t, i) => { const k = x ? x.tasks.findIndex(y => y.isId === t.is.id) : -1, xt = k >= 0 ? x.tasks[k] : null, sg = xt?.segs || [];
           const a = sg[0], z = sg[sg.length - 1], why = xt ? reason(x, k) : '';
+          if (inDokum(t.is)) return `<tr class="${t.on ? '' : 'row-done'} in-dokum"><td><input type="checkbox" data-on="${i}" ${t.on ? 'checked' : ''}></td>
+          <td><span class="g-dot" style="background:${t.is.renk || '#0f6e4a'}"></span>${esc(t.is.ad)}</td>
+          <td class="r nw muted small">dökümün içinde</td>
+          <td colspan="3" class="muted small">${t.on ? `Döküm operatörü yapar; süresi parça dökümü süresine dahildir, planda ayrı gösterilmez.` : 'Bu kayıtta yapılmıyor'}</td></tr>`;
           return `<tr class="${t.on ? '' : 'row-done'}"><td><input type="checkbox" data-on="${i}" ${t.on ? 'checked' : ''} ${t.is.k === 'dokum' ? 'disabled title="Döküm her kayıtta vardır"' : ''}></td>
-          <td><span class="g-dot" style="background:${t.is.renk || '#0f6e4a'}"></span>${esc(t.is.ad || 'Ek adım')}${t.is.k === 'dokum' ? ' <span class="badge">operatör</span>' : ''}${t.is.birlesim ? ' <span class="badge mnt-b">birleştirme</span>' : t.is.ek && !mnt ? ' <span class="badge">parçaya özel</span>' : ''}${t.is.detay ? `<div class="muted small">${esc(t.is.detay)}</div>` : ''}${num(t.is.gecikme) ? `<div class="muted small">${mnt ? 'bileşenler hazır olduktan' : 'dökümden'} en az ${fmt(t.is.gecikme, 0)} iş günü sonra</div>` : ''}</td>
+          <td><span class="g-dot" style="background:${t.is.renk || '#0f6e4a'}"></span>${esc(t.is.ad || 'Ek adım')}${t.is.k === 'dokum' ? ' <span class="badge">operatör</span>' + (tasks.some(y => inDokum(y.is) && y.on) ? `<div class="muted small">${esc(tasks.filter(y => inDokum(y.is) && y.on).map(y => y.is.ad.toLocaleLowerCase('tr')).join(' + '))} dahil</div>` : '') : ''}${t.is.birlesim ? ' <span class="badge mnt-b">birleştirme</span>' : t.is.ek && !mnt ? ' <span class="badge">parçaya özel</span>' : ''}${t.is.detay ? `<div class="muted small">${esc(t.is.detay)}</div>` : ''}${num(t.is.gecikme) ? `<div class="muted small">${mnt ? 'bileşenler hazır olduktan' : 'dökümden'} en az ${fmt(t.is.gecikme, 0)} iş günü sonra</div>` : ''}</td>
           <td class="r nw">${fmt(taskHours(t.is, p), 2)} sa/adet${xt ? `<div class="muted small">toplam ${fmtH(xt.hours)}</div>` : ''}</td>
-          <td>${lines.length > 1 ? `<div class="line-pers">${lines.map((s, k) => `<div><span class="line-tag" title="${esc(s.ad)}">${esc(s.ad)}</span>${k === 0 ? `<select data-p="${i}" ${t.on ? '' : 'disabled'}>${opts(P.personel, t.personelId, { empty: '— atanmadı —' })}</select>` : `<select data-pk="${i}:${k}" ${t.on ? '' : 'disabled'}>${opts(P.personel, t.kisiler?.[k] || '', { empty: `= ${t.personelId ? personName(t.personelId) : '1. kalıptaki kişi'}` })}</select>`}</div>`).join('')}</div>` : `<select data-p="${i}" ${t.on ? '' : 'disabled'}>${opts(P.personel, t.personelId, { empty: '— atanmadı —' })}</select>`}</td>
+          <td><select data-p="${i}" ${t.on ? '' : 'disabled'}>${opts(P.personel, t.personelId, { empty: '— atanmadı —' })}</select></td>
           <td><input type="date" data-b="${i}" value="${esc(t.bas || '')}" ${t.on ? '' : 'disabled'}></td>
           <td>${a ? `<b>${when(a.d, a.a)}</b> → ${when(z.d, z.b)} <span class="muted">(${xt.days.length} gün)</span>${why ? `<div class="chain-note">↳ ${esc(why)}</div>` : ''}` : '<span class="muted">—</span>'}</td></tr>`; }).join('')}
         </tbody></table>
         ${!tasks.length ? `<p class="muted">${mnt ? 'Montaj adımı tanımlanmamış — parça kartındaki "Montaj adımları"ndan birleştirme ekleyin.' : 'İş yok.'}</p>` : ''}
-        <p class="hint">İşler her partide sırayla yapılır: bir iş, önceki iş bitmeden ve atanan kişi çalışır / boş olmadan başlamaz. Bir işin tarihini değiştirirseniz veya kişi izinliyse sonraki işler de kayar. ${mnt ? '' : `${x ? `${x.n} parti (günde en çok ${fmt(x.cap, 2)} adet${recMolds(r) > 1 ? `, ${recMolds(r)} kalıp paralel` : ''}) · ` : ''}${recMolds(r) > 1 ? 'Her kalıp ayrı bir hattır: farklı kişiler atanırsa kalıplar aynı saatlerde paralel dökülür, aynı kişi atanırsa o kişi sırayla yapar. ' : ''}Döküm süresi ve kür parça kartından gelir. `}Tatil ve izinler <a href="#takvim">Çalışma Takvimi</a>'nden ayarlanır.</p>
+        <p class="hint">İşler her partide sırayla yapılır: bir iş, önceki iş bitmeden ve atanan kişi çalışır / boş olmadan başlamaz. Bir işin tarihini değiştirirseniz veya kişi izinliyse sonraki işler de kayar. ${mnt ? '' : `${x ? `${x.n} parti (günde en çok ${fmt(x.cap, 2)} adet${recMolds(r) > 1 ? `, ${recMolds(r)} kalıp` : ''}) · ` : ''}Döküm süresi ve kür parça kartından gelir. `}Tatil ve izinler <a href="#takvim">Çalışma Takvimi</a>'nden ayarlanır.</p>
         ${x ? `<div class="mini-gantt">${miniGantt(p, x)}</div>` : ''}
         ${pv ? stockWarn(pv.alerts) : ''}`;
       drawComps(p, pv);
@@ -184,9 +177,7 @@
         ${pv?.res?.bas ? `<p class="hint">Montaj: ${trDate(pv.res.bas)} – ${trDate(pv.res.bit)}. Her montaj, bileşenleri döküm, kür, trimleme ve kendi ek adımlarını tamamladıktan sonra yapılır.</p>` : ''}`;
     };
     $('#isler', body).onchange = e => {
-      const ds = e.target.dataset;
-      if (ds.pk) { const [i, k] = ds.pk.split(':').map(Number); const t = tasks[i]; t.kisiler = [...(t.kisiler || [])]; t.kisiler[k] = e.target.value; drawTasks(); return; }
-      const i = ds.on ?? ds.p ?? ds.b; if (i === undefined) return;
+      const ds = e.target.dataset, i = ds.on ?? ds.p ?? ds.b; if (i === undefined) return;
       const t = tasks[+i];
       if (ds.on !== undefined) t.on = e.target.checked; else if (ds.b !== undefined) t.bas = e.target.value; else t.personelId = e.target.value;
       if (t.is.k === 'dokum') r.personelId = t.personelId;

@@ -51,7 +51,7 @@
           <label class="only-tekil">Laminasyon alanı (m²)<input type="number" step="any" data-f="alan" id="alan-in"><small id="alan-not"></small></label>
           <label class="only-tekil">Fire oranı (%)<input type="number" step="any" data-f="fire" placeholder="varsayılan: ${fmt(P.genel.fireOrani)}"></label>
           <label class="only-tekil">Laminasyon süresi (saat/adet)<input type="number" step="any" data-f="sure"></label>
-          <label class="only-tekil">Döküm süresi (saat/adet)<input type="number" step="any" min="0" data-f="dokumSaat" id="dokum-in"><small>Üretim planında dökümün kaç saat süreceği (operatör bu sürede başka iş yapmaz)</small></label>
+          <label class="only-tekil">Döküm süresi (saat/adet)<input type="number" step="any" min="0" data-f="dokumSaat" id="dokum-in"><small>Üretim planında parça üretiminin kaç saat süreceği; kalıp tamiri ve ayırıcı uygulaması bu sürenin içindedir (operatör bu sürede başka iş yapmaz)</small></label>
           <label class="only-tekil">Kür / kalıpta bekleme (saat)<input type="number" step="any" min="0" data-f="kurSaat" placeholder="boş: ertesi iş günü"><small>Dökümden sonra kalıptan çıkarma, trimleme ve kalıbın tekrar kullanımı için bekleme</small></label>
           <label class="only-tekil">Kalıp başına günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukAdet" placeholder="varsayılan: ${fmt(partDailyCap({}), 2)}"><small>Birden çok kalıpla üretimde kalıp sayısıyla çarpılır</small></label>
           <label class="only-tekil">Ağırlık hedefi (kg)<input type="number" step="any" data-f="hedefKg"></label>
@@ -199,7 +199,7 @@
     /** Standart işlerin bu parçadaki süreleri (saat/adet) */
     const drawSure = () => {
       p.isSure ||= {};
-      const L = (S.params.uretimIsleri || []);
+      const L = (S.params.uretimIsleri || []).filter(is => !inDokum(is));
       $('#dokum-in').placeholder = num(p.sure) ? `boş: laminasyon süresi (${fmt(p.sure, 2)})` : 'ör. 3';
       $('#is-sure').innerHTML = `<h3 style="margin-top:0">Standart iş süreleri (saat/adet)</h3><div class="form-grid g4">${L.map(is => is.k === 'dokum'
         ? `<label>${esc(is.ad)}<input type="number" disabled value="${fmt(taskHours(is, p), 2)}"><small>yukarıdaki döküm süresi</small></label>`
