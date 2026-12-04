@@ -91,14 +91,21 @@ function prodTaskBars(p, sch, { withPart = false, mode = 'gun' } = {}) {
   const out = [];
   const T = today();
   sch.forEach(x => x.tasks.forEach(t => {
-    const base = `${partLabel(p)} · ${t.is.ad || 'Ek adım'}${t.is.detay ? `\n${t.is.detay}` : ''}\nPersonel: ${personName(t.personelId)}\nKayıt: ${trDate(x.r.tarih)} · ${fmt(x.qty, 0)} adet${x.r.lot ? ' · Lot ' + x.r.lot : ''}\nSüre: ${fmt(taskHours(t.is, p), 2)} sa/adet · toplam ${fmtH(t.hours)}`;
-    const lbl = withPart ? `${p.kod || p.ad} · ${t.is.ad || 'Ek adım'}` : personName(t.personelId);
-    const short = withPart ? (p.kod || '') : t.personelId ? initials(personName(t.personelId)) : '?';
-    const mk = (bas, bit, h, hrs, extra) => out.push({ s: { tur: 'is', bas, bit, durum: bit < T ? 'Tamamlandı' : 'Planlandı' }, h, t, x, m: mold(x.r.kalipId) || {}, link: '#uretim', icon: '', color: isColor(t.is), tip: base + extra, label: lbl, short });
-    if (mode === 'saat') t.segs.forEach(g => mk(g.d, g.d, g, g.b - g.a, `\n${trDate(g.d)} ${hm(g.a)}–${hm(g.b)} (${fmtH(g.b - g.a)}) · parti ${g.bi + 1}: ${fmt(g.q, 0)} adet`));
-    else dayRuns(t.days).forEach(run => {
-      const hrs = t.segs.filter(g => g.d >= run[0] && g.d <= run[run.length - 1]).reduce((s, g) => s + g.b - g.a, 0);
-      mk(run[0], run[run.length - 1], null, hrs, `\n${trDate(run[0])}${run.length > 1 ? ' – ' + trDate(run[run.length - 1]) : ''} (${run.length} gün, ${fmtH(hrs)})`);
+    const multi = x.slots && x.slots.length > 1;
+    const pids = [...new Set(t.segs.map(g => g.pid ?? t.personelId))];
+    (pids.length ? pids : [t.personelId]).forEach(pid => {
+      const segs = t.segs.filter(g => (g.pid ?? t.personelId) === pid);
+      const lines = [...new Set(segs.map(g => g.k || 0))].sort((a, b) => a - b);
+      const lineTxt = multi ? ` · ${lines.map(k => x.slots[k]?.ad || 'K' + (k + 1)).join(', ')}` : '';
+      const base = `${partLabel(p)} · ${t.is.ad || 'Ek adım'}${t.is.detay ? `\n${t.is.detay}` : ''}\nPersonel: ${personName(pid)}${multi ? `\nKalıp: ${lines.map(k => x.slots[k]?.ad || 'K' + (k + 1)).join(', ')}` : ''}\nKayıt: ${trDate(x.r.tarih)} · ${fmt(x.qty, 0)} adet${x.r.lot ? ' · Lot ' + x.r.lot : ''}\nSüre: ${fmt(taskHours(t.is, p), 2)} sa/adet · bu kişi toplam ${fmtH(segs.reduce((s, g) => s + g.b - g.a, 0))}`;
+      const lbl = withPart ? `${p.kod || p.ad} · ${t.is.ad || 'Ek adım'}` : personName(pid) + (multi && pids.length > 1 ? lineTxt : '');
+      const short = withPart ? (p.kod || '') : pid ? initials(personName(pid)) : '?';
+      const mk = (bas, bit, h, hrs, extra) => out.push({ s: { tur: 'is', bas, bit, durum: bit < T ? 'Tamamlandı' : 'Planlandı' }, h, t, x, pid, m: mold(x.r.kalipId) || {}, link: '#uretim', icon: '', color: isColor(t.is), tip: base + extra, label: lbl, short });
+      if (mode === 'saat') segs.forEach(g => mk(g.d, g.d, g, g.b - g.a, `\n${trDate(g.d)} ${hm(g.a)}–${hm(g.b)} (${fmtH(g.b - g.a)}) · ${multi ? (x.slots[g.k || 0]?.ad || 'K' + ((g.k || 0) + 1)) + ' · ' : ''}parti ${g.bi + 1}: ${fmt(g.q, 0)} adet`));
+      else dayRuns([...new Set(segs.map(g => g.d))].sort()).forEach(run => {
+        const hrs = segs.filter(g => g.d >= run[0] && g.d <= run[run.length - 1]).reduce((s, g) => s + g.b - g.a, 0);
+        mk(run[0], run[run.length - 1], null, hrs, `\n${trDate(run[0])}${run.length > 1 ? ' – ' + trDate(run[run.length - 1]) : ''} (${run.length} gün, ${fmtH(hrs)})`);
+      });
     });
   }));
   return out;
@@ -444,11 +451,11 @@ function planSection(el, m, onChange) {
       const by = {}, mode = hourly() ? 'saat' : 'gun';
       const put = (pid, b) => (by[pid || ''] ||= []).push(b);
       molds().forEach(m => (m.plan || []).filter(s => s.bas && (f.tamam || !stepDone(s))).forEach(s => put(s.personelId, { s, m, link: '#kalip/' + m.id, label: `${m.kod || m.ad} · ${stepName(m, s)}` })));
-      if (mode === 'saat') parts().forEach(p => prodTaskBars(p, prodSchedule(p.id), { withPart: true, mode }).filter(b => f.tamam || !stepDone(b.s)).forEach(b => put(b.t.personelId, b)));
+      if (mode === 'saat') parts().forEach(p => prodTaskBars(p, prodSchedule(p.id), { withPart: true, mode }).filter(b => f.tamam || !stepDone(b.s)).forEach(b => put(b.pid, b)));
       // gün görünümünde bir kişinin aynı kayıttaki işleri tek çubukta birleşir (okunaklılık için)
       else parts().forEach(p => prodSchedule(p.id).forEach(x => {
         const byP = {};
-        x.tasks.forEach(t => t.segs.forEach(g => { const o = byP[t.personelId || ''] ||= {}; (o[g.d] ||= []).push({ t, h: g.b - g.a }); }));
+        x.tasks.forEach(t => t.segs.forEach(g => { const o = byP[(g.pid ?? t.personelId) || ''] ||= {}; (o[g.d] ||= []).push({ t, h: g.b - g.a }); }));
         Object.entries(byP).forEach(([pid, days]) => dayRuns(Object.keys(days).sort()).forEach(run => {
           const items = run.flatMap(d => days[d]), names = [...new Set(items.map(i => i.t.is.ad))], hrs = items.reduce((a, i) => a + i.h, 0);
           const s = { tur: 'is', bas: run[0], bit: run[run.length - 1], durum: run[run.length - 1] < today() ? 'Tamamlandı' : 'Planlandı' };

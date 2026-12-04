@@ -479,8 +479,18 @@ function segStatus(m, g) {
 const partDailyCap = p => num(p?.gunlukAdet) || num(S.params.genel.gunlukUretim) || 1;
 /** Kalıp adedi: MDF model → FRP kalıp yönteminde modelden alınan FRP kalıp sayısı, diğerlerinde 1 */
 const moldCopies = m => m && m.tip === 'model-frp' ? Math.max(1, Math.round(num(m.kopyaAdedi)) || 1) : 1;
+/** Parçanın kullanılabilir kalıp yuvaları: her kalıp × kopya adedi → [{ key: 'kalipId#n', kalipId, n, ad }] */
+const partSlots = partId => S.molds.filter(m => m.parcaId === partId).flatMap(m => Array.from({ length: moldCopies(m) }, (_, n) => ({ key: m.id + '#' + n, kalipId: m.id, n, ad: (m.kod || m.ad || 'Kalıp') + (moldCopies(m) > 1 ? ' #' + (n + 1) : '') })));
+/** Üretim kaydının kalıp hatları (aynı anda kullanılan kalıplar). r.kaliplar: ['kalipId#n', …]; yoksa kalipId'nin ilk kalipSayisi kopyası */
+function recSlots(r) {
+  if (Array.isArray(r.kaliplar) && r.kaliplar.length) return r.kaliplar.map(k => { const [kalipId, n] = String(k).split('#'); const m = mold(kalipId); return { key: k, kalipId, n: +n || 0, ad: m ? (m.kod || m.ad || 'Kalıp') + (moldCopies(m) > 1 ? ' #' + ((+n || 0) + 1) : '') : 'Kalıp' }; });
+  const n = Math.max(1, Math.round(num(r.kalipSayisi)) || 1), m = mold(r.kalipId);
+  return Array.from({ length: n }, (_, i) => ({ key: (r.kalipId || 'p:' + r.parcaId) + '#' + i, kalipId: r.kalipId || '', n: i, ad: m ? (m.kod || m.ad || 'Kalıp') + (n > 1 || moldCopies(m) > 1 ? ' #' + (i + 1) : '') : 'Kalıp ' + (i + 1) }));
+}
 /** Üretim kaydında aynı anda kullanılan kalıp sayısı (eski kayıtlarda 1) */
-const recMolds = r => Math.max(1, Math.round(num(r.kalipSayisi)) || 1);
+const recMolds = r => Array.isArray(r.kaliplar) && r.kaliplar.length ? r.kaliplar.length : Math.max(1, Math.round(num(r.kalipSayisi)) || 1);
+/** Bir işin k. kalıp hattındaki personeli: kisiler[k] boşsa işin ana personeli */
+const linePerson = (t, k) => (k > 0 && t.kisiler?.[k]) || t.personelId || '';
 /** Kaydın günlük kapasitesi = kalıp başına günlük üretim × kullanılan kalıp sayısı */
 const recCap = r => partDailyCap(part(r.parcaId)) * recMolds(r);
 /** Kalıbın toplam ömrü (baskı): tek kalıp ömrü × kalıp adedi */
@@ -549,7 +559,7 @@ function recTasks(r) {
   const list = defs.map(is => {
     const x = r.isler ? r.isler.find(y => y.isId === is.id) : null;
     if (r.isler && (x ? x.kapali : !is.ek)) return null; // eski kayıtlarda listede olmayan standart iş kapalıdır
-    return { isId: is.id, personelId: x ? x.personelId : is.personelId || '', is };
+    return { isId: is.id, personelId: x ? x.personelId : is.personelId || '', kisiler: x?.kisiler || [], is };
   }).filter(Boolean);
   // döküm işinin personeli kaydın operatörüdür
   list.forEach(x => { if (x.is.k === 'dokum') x.personelId = r.personelId || x.personelId; });
@@ -641,49 +651,53 @@ function computePlan() {
   /** Bir partinin işlerini sırayla yerleştirir */
   const runBatch = (e, q, readyT, opts = {}) => {
     let prev = readyT, dokumEnd = null, dokumDay = null, firstT = null;
-    const p = e.p;
+    const p = e.p, k = opts.line || 0;
     e.tasks.forEach(t => {
+      const pid = linePerson(t, k);
       let rd = prev;
-      if (t.over) rd = Math.max(rd, dayStartT(t.over, t.personelId));
+      if (t.over) rd = Math.max(rd, dayStartT(t.over, pid));
       const g = num(t.is.gecikme);
-      if (opts.montaj) { if (g) rd = Math.max(rd, dayStartT(shiftWork(addDays(dateOfT(readyT), 1), g - 1, t.personelId), t.personelId)); }
+      if (opts.montaj) { if (g) rd = Math.max(rd, dayStartT(shiftWork(addDays(dateOfT(readyT), 1), g - 1, pid), pid)); }
       else if (dokumEnd != null) {
         rd = Math.max(rd, kurReady(p, dokumEnd));
-        if (g) rd = Math.max(rd, dayStartT(shiftWork(addDays(dokumDay, 1), g - 1, t.personelId), t.personelId));
+        if (g) rd = Math.max(rd, dayStartT(shiftWork(addDays(dokumDay, 1), g - 1, pid), pid));
       }
-      const segs = place(t.personelId, rd, taskHours(t.is, p) * q);
+      const segs = place(pid, rd, taskHours(t.is, p) * q);
       if (!segs.length) return;
-      segs.forEach(x => t.segs.push({ d: dateOfT(x[0]), a: hourOfT(x[0]), b: hourOfT(x[0]) + (x[1] - x[0]), q, bi: e.batches.length }));
+      segs.forEach(x => t.segs.push({ d: dateOfT(x[0]), a: hourOfT(x[0]), b: hourOfT(x[0]) + (x[1] - x[0]), q, bi: e.batches.length, k, pid }));
       t.hours += segs.reduce((s, x) => s + x[1] - x[0], 0);
       if (firstT == null) firstT = segs[0][0];
       prev = segs[segs.length - 1][1];
       if (t.is.k === 'dokum') { dokumEnd = prev; dokumDay = dateOfT(segs[0][0]); }
     });
-    const b = { q, d: dokumDay || dateOfT(firstT ?? readyT), startT: firstT ?? readyT, endT: prev, endD: dateOfT(prev - 1e-6), dokumEnd };
+    const b = { q, k, d: dokumDay || dateOfT(firstT ?? readyT), startT: firstT ?? readyT, endT: prev, endD: dateOfT(prev - 1e-6), dokumEnd };
     e.batches.push(b);
     return b;
   };
-  // 1) tekil parça kayıtları: partiler, en erken hazır olandan başlayarak sırayla (aynı kalıbın kayıtları art arda)
+  // 1) tekil parça kayıtları: her kalıp (yuva) ayrı bir hattır; hatlar paralel çalışır, her hat kendi personeliyle günde
+  //    kalıp başına kapasite kadar döker. Aynı parçanın kayıtları art arda; kalıbın boşalma zamanı kayıtlar arasında taşınır.
   const valid = S.prods.filter(r => r.tarih && num(r.adet) + num(r.fireAdet) > 0 && part(r.parcaId));
   const singles = valid.filter(r => !isAssembly(part(r.parcaId))).sort((a, b) => a.tarih.localeCompare(b.tarih) || String(a.id).localeCompare(String(b.id)));
-  const queue = {};
-  singles.forEach(r => { const k = r.kalipId || 'p:' + r.parcaId; (queue[k] ||= []).push(r); });
-  const active = Object.values(queue).map(list => ({ list, i: 0, e: null, left: 0, ready: 0, moldFree: -Infinity }));
+  const queue = {}, slotFree = {};
+  singles.forEach(r => { (queue['p:' + r.parcaId] ||= []).push(r); });
+  const active = Object.values(queue).map(list => ({ list, i: 0, e: null, left: 0, lines: [] }));
   const startRec = a => {
-    const r = a.list[a.i], p = part(r.parcaId);
-    a.e = entries[r.id] = mkEntry(r, p, { cap: recCap(r), molds: recMolds(r) });
-    a.left = a.e.qty; a.ready = Math.max(dayStartT(r.tarih), a.moldFree);
+    const r = a.list[a.i], p = part(r.parcaId), slots = recSlots(r);
+    a.e = entries[r.id] = mkEntry(r, p, { cap: recCap(r), molds: slots.length, slots });
+    a.left = a.e.qty;
+    const st = dayStartT(r.tarih);
+    a.lines = slots.map((s, k) => ({ k, key: s.key, ready: Math.max(st, slotFree[s.key] ?? -Infinity) }));
   };
   active.forEach(startRec);
-  for (let guard = 0; guard < 20000; guard++) {
-    const live = active.filter(a => a.e);
-    if (!live.length) break;
-    const a = live.reduce((m, x) => x.ready < m.ready ? x : m);
-    const q = Math.min(a.e.cap, a.left);
-    const b = runBatch(a.e, q, a.ready);
+  for (let guard = 0; guard < 40000; guard++) {
+    let a = null, l = null;
+    active.forEach(x => { if (x.e) x.lines.forEach(y => { if (!l || y.ready < l.ready - 1e-9) { a = x; l = y; } }); });
+    if (!a) break;
+    const q = Math.min(partDailyCap(a.e.p), a.left);
+    const b = runBatch(a.e, q, l.ready, { line: l.k });
     a.left -= q;
     const free = b.dokumEnd != null ? kurReady(a.e.p, b.dokumEnd) : dayStartT(addDays(b.d, 1));
-    a.ready = free; a.moldFree = free;
+    l.ready = free; slotFree[l.key] = free;
     if (a.left <= 1e-9) { a.i++; a.e = null; if (a.i < a.list.length) startRec(a); }
   }
   // 2) montaj kayıtları: her montaj, bileşenlerinin işleri bitince yapılır
@@ -694,7 +708,7 @@ function computePlan() {
     partComps(p).forEach(b => {
       const ch = S.prods.find(c => c.montajKayitId === r.id && c.parcaId === b.parcaId);
       const ce = ch && entries[ch.id];
-      const list = ce ? ce.batches.flatMap(x => Array(Math.max(0, Math.round(x.q))).fill(x.endT)) : [];
+      const list = ce ? ce.batches.flatMap(x => Array(Math.max(0, Math.round(x.q))).fill(x.endT)).sort((a, b) => a - b) : [];
       const k = compQty(b);
       for (let u = 0; u < qty; u++) {
         const T = list[(u + 1) * k - 1];
@@ -710,7 +724,7 @@ function computePlan() {
   });
   // özet alanlar
   Object.values(entries).forEach(e => {
-    e.tasks.forEach(t => { t.days = [...new Set(t.segs.map(x => x.d))].sort(); });
+    e.tasks.forEach(t => { t.segs.sort((a, b) => a.d.localeCompare(b.d) || a.a - b.a); t.days = [...new Set(t.segs.map(x => x.d))].sort(); });
     const all = e.tasks.flatMap(t => t.days).sort();
     e.days = [...new Set(e.batches.map(b => b.d))].sort();
     e.n = e.batches.length;
@@ -836,7 +850,8 @@ function dayRuns(days) {
   days.forEach(d => { const l = out[out.length - 1]; if (l && addDays(l[l.length - 1], 1) === d) l.push(d); else out.push([d]); });
   return out;
 }
-const moldUse = id => S.prods.filter(p => p.kalipId === id).reduce((s, p) => s + num(p.adet) + num(p.fireAdet), 0);
+/** Kalıbın kullanım adedi: kayıt birden çok kalıpla yapıldıysa adet hatlara eşit bölünür */
+const moldUse = id => S.prods.reduce((s, p) => { const sl = recSlots(p); const n = sl.filter(x => x.kalipId === id).length; return n ? s + (num(p.adet) + num(p.fireAdet)) * n / sl.length : s; }, 0);
 
 /* ---------- Arayüz yardımcıları ---------- */
 function toast(msg, type = '', ms = 2600) {
