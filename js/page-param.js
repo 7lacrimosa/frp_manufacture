@@ -354,10 +354,6 @@ async function loadDemo() {
   { const rec = { id: uid(), tarih: d(2), projeId: prA.id, parcaId: pM.id, kalipId: '', adet: 6, fireAdet: 0, personelId: '', sure: planHours(pM, 6), lot: 'M-01', fireNedeni: '', not: 'Montajlı sevkiyat', kullanim: planUsage(pM, 6) };
     S.prods.push(rec); await saveProd(rec);
     for (const c of assemblyChildren(rec).save) { S.prods.push(c); await saveProd(c); } }
-  // iki FRP kalıpla paralel üretim: KL-101 #1 Ahmet, KL-101 #2 ikinci operatör döker (günde 2 adet)
-  { const ks = P.uretimIsleri.map(x => ({ isId: x.id, personelId: x.k === 'dokum' ? pr[0].id : x.personelId || '', ...(x.k === 'dokum' ? { kisiler: ['', pr[1].id] } : x.k === 'trim' ? { kisiler: ['', pr[2].id] } : {}) }));
-    const rec = { id: uid(), tarih: d(-21), projeId: pA.projeId, parcaId: pA.id, kalipId: kA.id, kaliplar: [kA.id + '#0', kA.id + '#1'], kalipSayisi: 2, adet: 6, fireAdet: 0, personelId: pr[0].id, sure: +(num(pA.sure) * 6).toFixed(1), lot: 'K-2K', fireNedeni: '', not: 'İki kalıpla paralel döküm, iki operatör', kullanim: [], isler: [...ks, ...(pA.ekIsler || []).map(e => ({ isId: e.id, personelId: e.personelId }))] };
-    S.prods.push(rec); await saveProd(rec); }
   for (let i = 45; i >= 0; i -= 3) {
     for (const [p, k, op] of [[pA, kA, pr[0]], [pB, kB, pr[1]]]) {
       if (p === pB && i % 2) continue;
