@@ -467,10 +467,38 @@ function segStatus(m, g) {
 
 /** Parçanın günlük üretim kapasitesi (adet/gün): parçaya özel değer → genel varsayılan → 1 */
 const partDailyCap = p => num(p?.gunlukAdet) || num(S.params.genel.gunlukUretim) || 1;
-/** Kaydın işleri: kayıtta tanımlıysa onlar, yoksa standart işlerin tamamı (varsayılan personelle) */
+/** Kalıp adedi: MDF model → FRP kalıp yönteminde modelden alınan FRP kalıp sayısı, diğerlerinde 1 */
+const moldCopies = m => m && m.tip === 'model-frp' ? Math.max(1, Math.round(num(m.kopyaAdedi)) || 1) : 1;
+/** Üretim kaydında aynı anda kullanılan kalıp sayısı (eski kayıtlarda 1) */
+const recMolds = r => Math.max(1, Math.round(num(r.kalipSayisi)) || 1);
+/** Kaydın günlük kapasitesi = kalıp başına günlük üretim × kullanılan kalıp sayısı */
+const recCap = r => partDailyCap(part(r.parcaId)) * recMolds(r);
+/** Kalıbın toplam ömrü (baskı): tek kalıp ömrü × kalıp adedi */
+const moldLife = m => num(m.omur) * moldCopies(m);
+/* ---------- Parçaya özel ek üretim adımları (montaj, braket yapıştırma vb.) ----------
+ * p.ekIsler: [{ id, ad, gecikme, personelId, sureAdet (saat/adet), bilesenId, bilesenAdet, renk, not }]
+ * bilesenId doluysa bu adımda başka bir parça (bilesenAdet adet) bu parçaya birleştirilir. */
+const EK_RENK = '#5c6bc0';
+const EK_IS_ONERI = ['Braket yapıştırma', 'Parça birleştirme / montaj', 'Bağlantı elemanı / insert', 'Delik delme / kesim', 'Astarlama', 'Boya', 'Paketleme'];
+/** Parçanın tüm üretim işleri: standart işler + parçaya özel ek adımlar */
+const taskDefs = p => [...(S.params.uretimIsleri || []), ...((p && p.ekIsler) || []).map(e => ({ ...e, ek: true, renk: e.renk || EK_RENK }))];
+/** Birleştirme kontrolü: her bileşen için gereken ve üretilen/planlanan sağlam adet. extra: kaydedilmemiş kaydın adedi, haric: hariç tutulacak kayıt */
+function assemblyCheck(p, { extra = 0, haric = '' } = {}) {
+  const sum = pid => S.prods.filter(r => r.parcaId === pid && r.id !== haric).reduce((t, r) => t + num(r.adet), 0);
+  const own = sum(p.id) + num(extra);
+  return (p.ekIsler || []).filter(e => e.bilesenId).map(e => {
+    const need = own * (num(e.bilesenAdet) || 1), have = sum(e.bilesenId);
+    return { e, comp: part(e.bilesenId), need, have, ok: have >= need };
+  });
+}
+/** Kaydın işleri: standart işler + parçanın ek adımları. Kayıtta kapatılan (kapali) işler çıkarılır. */
 function recTasks(r) {
-  const L = S.params.uretimIsleri || [];
-  const list = r.isler ? r.isler.map(x => ({ ...x, is: byId(L, x.isId) })).filter(x => x.is) : L.map(is => ({ isId: is.id, personelId: is.personelId || '', is }));
+  const defs = taskDefs(part(r.parcaId));
+  const list = defs.map(is => {
+    const x = r.isler ? r.isler.find(y => y.isId === is.id) : null;
+    if (r.isler && (x ? x.kapali : !is.ek)) return null; // eski kayıtlarda listede olmayan standart iş kapalıdır
+    return { isId: is.id, personelId: x ? x.personelId : is.personelId || '', is };
+  }).filter(Boolean);
   // döküm işinin personeli kaydın operatörüdür
   list.forEach(x => { if (x.is.k === 'dokum') x.personelId = r.personelId || x.personelId; });
   return list;
@@ -481,12 +509,11 @@ function recTasks(r) {
  * Diğer işler her döküm gününden "gecikme" kadar iş günü sonra, kendi personelinin çalıştığı ilk güne düşer.
  */
 function prodSchedule(partId) {
-  const p = part(partId), cap = partDailyCap(p);
   let next = '';
   return S.prods.filter(r => r.parcaId === partId && r.tarih && num(r.adet) + num(r.fireAdet) > 0)
     .sort((a, b) => a.tarih.localeCompare(b.tarih))
     .map(r => {
-      const qty = num(r.adet) + num(r.fireAdet), n = Math.max(1, Math.ceil(qty / cap));
+      const cap = recCap(r), qty = num(r.adet) + num(r.fireAdet), n = Math.max(1, Math.ceil(qty / cap));
       let x = nextWorkday(next && next > r.tarih ? next : r.tarih, r.personelId);
       const days = [];
       for (let i = 0; i < n; i++) { days.push(x); x = nextWorkday(addDays(x, 1), r.personelId); }
@@ -496,7 +523,7 @@ function prodSchedule(partId) {
         const td = [...new Set(days.map(d => g ? shiftWork(addDays(d, 1), g - 1, t.personelId) : nextWorkday(d, t.personelId)))].sort();
         return { ...t, days: td };
       });
-      return { r, qty, n, days, bas: days[0], bit: days[days.length - 1], tasks };
+      return { r, qty, n, cap, molds: recMolds(r), days, bas: days[0], bit: days[days.length - 1], tasks };
     });
 }
 /** Ardışık günleri parçalara ayırır: ['01','02','04'] → [['01','02'],['04']] */
@@ -565,7 +592,7 @@ function rowEditor(el, cfg) {
     if (f.type === 'select') return `<select data-k="${f.key}">${optHtml(f, r)}</select>`;
     const t = f.type === 'number' ? 'number" step="any' : (f.type || 'text');
     if (f.hide && f.hide(r)) return '';
-    return `<input type="${t}" data-k="${f.key}" value="${esc(r[f.key] ?? '')}" ${f.ph ? `placeholder="${esc(f.ph)}"` : ''}>`;
+    return `<input type="${t}" data-k="${f.key}" value="${esc(r[f.key] ?? '')}" ${f.ph ? `placeholder="${esc(f.ph)}"` : ''} ${f.list ? `list="${f.list}"` : ''}>`;
   };
   function render() {
     el.innerHTML = `<div class="tbl-wrap"><table class="grid edit">

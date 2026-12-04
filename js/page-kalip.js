@@ -38,9 +38,9 @@ function moldMethodCompare(molds, f) {
       $('#cmp').innerHTML = moldMethodCompare(S.molds.filter(m => !f.proje || moldProjectId(m) === f.proje));
       $('#tbl').innerHTML = list.length ? `<div class="tbl-wrap"><table class="grid hover">
       <thead><tr><th>Kod</th><th>Kalıp</th><th>Proje</th><th>Parça</th><th>Yöntem</th><th>Durum</th><th class="r">CNC saat</th><th class="r">El işç. saat</th><th class="r">Model</th><th class="r">Kalıp maliyeti</th><th class="r">Kullanım</th><th>Plan / KK</th></tr></thead>
-      <tbody>${list.map(m => { const c = moldCosts(m); const u = moldUse(m.id); const om = num(m.omur); const pj = moldProjectId(m);
+      <tbody>${list.map(m => { const c = moldCosts(m); const u = moldUse(m.id); const om = moldLife(m); const pj = moldProjectId(m);
         return `<tr data-href="#kalip/${m.id}"><td><b>${esc(m.kod || '—')}</b></td><td>${esc(m.ad)}</td><td>${pj ? `<span class="proj-tag">${esc(projCode(pj))}</span>` : ''}</td><td>${esc(partLabel(part(m.parcaId)))}</td>
-          <td><span class="badge t-${m.tip || 'mdf'}" title="${esc(kalipTipAd(m.tip))}">${esc(kalipTipAd(m.tip, 1))}</span>${m.parcali ? ` <span class="badge" title="Parçalı kalıp">${(m.segmentler || []).length} bölüm</span>` : ''}</td><td><span class="badge s-${KALIP_DURUMLARI.indexOf(m.durum)}">${esc(m.durum || '')}</span></td>
+          <td><span class="badge t-${m.tip || 'mdf'}" title="${esc(kalipTipAd(m.tip))}">${esc(kalipTipAd(m.tip, 1))}</span>${moldCopies(m) > 1 ? ` <span class="badge" title="Modelden alınan FRP kalıp sayısı">${moldCopies(m)} kalıp</span>` : ''}${m.parcali ? ` <span class="badge" title="Parçalı kalıp">${(m.segmentler || []).length} bölüm</span>` : ''}</td><td><span class="badge s-${KALIP_DURUMLARI.indexOf(m.durum)}">${esc(m.durum || '')}</span></td>
           <td class="r">${fmt(c.cncSaat, 1)}</td><td class="r">${fmt(c.elSaat, 1)}</td><td class="r muted">${m.tip === 'model-frp' ? money(c.stage.model.top) : ''}</td><td class="r"><b>${money(c.top)}</b></td>
           <td class="r">${fmt(u, 0)}${om ? ` / ${fmt(om, 0)} <div class="bar"><i style="width:${Math.min(100, u / om * 100)}%"></i></div>` : ''}</td>
           <td class="plan-cell">${(() => { const n = moldNextStep(m); return n ? `<div class="${stepLate(n) ? 'neg' : ''}">${esc(stepName(m, n))} · ${trDate(n.bas)}</div>` : ''; })()}${(m.plan || []).length ? qcBadge(m) : '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table></div>`
@@ -77,7 +77,8 @@ function moldMethodCompare(molds, f) {
           <label>Durum<select data-f="durum">${optsStr(KALIP_DURUMLARI)}</select></label>
           <label>Kalıp malzemesi / yapısı<input data-f="malzemeTanim" placeholder="ör. MDF 30 mm, epoksi kaplama"></label>
           <label>Başlangıç tarihi<input type="date" data-f="baslangic"></label>
-          <label>Tahmini kalıp ömrü (baskı)<input type="number" step="any" data-f="omur"></label>
+          <label>Tahmini kalıp ömrü (baskı)<input type="number" step="any" data-f="omur">${isModel ? '<small>FRP kalıp başına</small>' : ''}</label>
+          ${isModel ? `<label>FRP kalıp adedi<input type="number" min="1" step="1" data-f="kopyaAdedi" placeholder="1"><small>Modelden alınan kalıp sayısı; üretimde aynı anda kullanılabilir</small></label>` : ''}
           <label class="chk" style="align-self:end;padding-bottom:8px"><input type="checkbox" data-f="parcali"> Parçalı kalıp <small>(bölümler ayrı işlenip birleştirilir)</small></label>
         </div>
         <label class="full">Notlar<textarea data-f="not" rows="2"></textarea></label>
@@ -90,7 +91,7 @@ function moldMethodCompare(molds, f) {
     <section class="card"><div class="card-head"><h2>Kalıp malzeme kullanımı</h2><span class="hint">Yalnızca türü “Kalıp malzemesi” olan malzemeler listelenir — <a href="#parametreler">Parametreler → Hammaddeler</a></span></div><div id="ed-mal"></div></section>`;
 
     const ozet = () => {
-      const c = moldCosts(m), u = moldUse(m.id), om = num(m.omur);
+      const c = moldCosts(m), u = moldUse(m.id), om = moldLife(m);
       const prs = S.prods.filter(x => x.kalipId === m.id);
       const st = a => { const s = c.stage[a]; return `<div><span>CNC (${fmt(s.cncSaat, 1)} sa)</span><b>${money(s.cncMal)}</b></div><div><span>El işçiliği (${fmt(s.elSaat, 1)} sa)</span><b>${money(s.elMal)}</b></div><div><span>Malzeme</span><b>${money(s.malMal)}</b></div><div><span><b>Toplam</b></span><b>${money(s.top)}</b></div>`; };
       $('#ozet').innerHTML = `<div class="stat-row">

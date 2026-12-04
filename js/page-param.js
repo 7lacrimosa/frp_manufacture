@@ -26,7 +26,7 @@
       <label>Yedek reçine / elyaf oranı<input type="number" step="any" data-f="recineOrani"><small>Yöntemde ve elyafta oran yoksa kullanılır</small></label>
       <label>Katalizör oranı (reçinenin %'si)<input type="number" step="any" data-f="katalizorOrani"></label>
       <label>Jelkot sarfiyatı (g/m²)<input type="number" step="any" data-f="jelkotGm2"></label>
-      <label>Günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukUretim"><small>Parçada ayrıca girilmemişse üretim planında kullanılır</small></label>
+      <label>Kalıp başına günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukUretim"><small>Parçada ayrıca girilmemişse kullanılır; kullanılan kalıp sayısıyla çarpılır</small></label>
     </div>
     <p class="hint">Bu değerler parça kartında ayrıca belirtilmediği sürece varsayılan olarak kullanılır.</p>
   </section>
@@ -265,7 +265,7 @@ async function loadDemo() {
   const ops = P.cncIslemleri, el = P.elIscilikTurleri, t = P.tezgahlar, pr = P.personel;
   const d = n => { const x = new Date(); x.setDate(x.getDate() - n); return localDate(x); };
   // KL-101: MDF model işlenip FRP kalıp alınmış
-  const kA = { id: uid(), kod: 'KL-101', ad: 'Kaput kalıbı', parcaId: pA.id, projeId: prA.id, tip: 'model-frp', durum: 'Kullanımda', malzemeTanim: 'MDF model + CTP kalıp', baslangic: d(70), omur: 300, not: '',
+  const kA = { id: uid(), kod: 'KL-101', ad: 'Kaput kalıbı', parcaId: pA.id, projeId: prA.id, tip: 'model-frp', kopyaAdedi: 2, durum: 'Kullanımda', malzemeTanim: 'MDF model + 2 adet CTP kalıp', baslangic: d(70), omur: 300, not: '',
     cnc: [
       { id: uid(), asama: 'model', tarih: d(70), tezgahId: t[0].id, islemId: ops[0].id, takim: 'Ø20 düz freze', sure: 7, personelId: pr[3].id, not: '' },
       { id: uid(), asama: 'model', tarih: d(69), tezgahId: t[0].id, islemId: ops[2].id, takim: 'Ø10 küresel', sure: 9, personelId: pr[3].id, not: '' },
@@ -326,6 +326,10 @@ async function loadDemo() {
   // KL-301'in açık adımlarını atölye takvimine göre art arda diz (süreler iş günü olarak korunur)
   { let end = '';
     kC.plan.forEach(x => { if (stepDone(x) || x.durum === 'Devam ediyor') { end = stepEnd(x); return; } const g = dayDiff(x.bas, stepEnd(x)) + 1; x.bas = nextWorkday(addDays(end, 1), ''); x.bit = addWorkDays(x.bas, g, ''); end = x.bit; }); }
+  // ek üretim adımları: kaputa braket yapıştırma, kabin tavanına iki sandviç panelin birleştirilmesi
+  pA.ekIsler = [{ id: uid(), ad: 'Braket yapıştırma', gecikme: 2, personelId: pr[2].id, sureAdet: 0.5, bilesenId: '', bilesenAdet: '', renk: EK_RENK, not: '4 adet çelik braket, MMA yapıştırıcı' }];
+  pC.ekIsler = [{ id: uid(), ad: 'Parça birleştirme / montaj', gecikme: 2, personelId: pr[1].id, sureAdet: 1.5, bilesenId: pB.id, bilesenAdet: 2, renk: '#3f51b5', not: 'İç yüzeye 2 sandviç panel' }];
+  await savePart(pA); await savePart(pC);
   for (const m of [kA, kB, kC]) { migrateMold(m); S.molds.push(m); await saveMold(m); }
   // standart üretim işlerinin varsayılan personeli ve örnek takvim istisnaları
   const ui = k => P.uretimIsleri.find(x => x.k === k);
@@ -337,7 +341,6 @@ async function loadDemo() {
   P.takvim[sat] = { tum: true }; // gelecek haftanın cumartesisi mesai
   P.takvim[addDays(sat, -2)] = { p: { [pr[1].id]: false } }; // Mehmet o perşembe izinli
   await saveParams();
-  pA.gunlukAdet = 2; await savePart(pA); // kaput: günde 2 adet
   { const rec = { id: uid(), tarih: d(-12), projeId: prA.id, parcaId: pC.id, kalipId: kC.id, adet: 10, fireAdet: 0, personelId: pr[0].id, sure: 50, lot: '', fireNedeni: '', not: 'Planlanan ilk parti', kullanim: [], isler: P.uretimIsleri.map(x => ({ isId: x.id, personelId: x.personelId })) };
     S.prods.push(rec); await saveProd(rec); }
   for (let i = 45; i >= 0; i -= 3) {
@@ -346,7 +349,7 @@ async function loadDemo() {
       const adet = 2 + Math.floor(Math.random() * 4), fireAdet = Math.random() < 0.3 ? 1 : 0;
       const plan = partPlan(p).usage;
       const kullanim = Object.entries(plan).map(([mid, q]) => ({ id: uid(), malzemeId: mid, miktar: +(q * (adet + fireAdet) * (0.95 + Math.random() * 0.15)).toFixed(2) }));
-      const rec = { id: uid(), tarih: d(i), projeId: p.projeId, parcaId: p.id, kalipId: k.id, adet, fireAdet, personelId: op.id, sure: +(num(p.sure) * (adet + fireAdet)).toFixed(1), lot: 'L' + d(i).replace(/-/g, '').slice(2), fireNedeni: fireAdet ? 'Hava kabarcığı' : '', not: '', kullanim };
+      const rec = { id: uid(), tarih: d(i), projeId: p.projeId, parcaId: p.id, kalipId: k.id, kalipSayisi: moldCopies(k), adet, fireAdet, personelId: op.id, sure: +(num(p.sure) * (adet + fireAdet)).toFixed(1), lot: 'L' + d(i).replace(/-/g, '').slice(2), fireNedeni: fireAdet ? 'Hava kabarcığı' : '', not: '', kullanim };
       S.prods.push(rec); await saveProd(rec);
     }
   }
