@@ -91,7 +91,8 @@ function prodTaskBars(p, sch, { withPart = false, mode = 'gun' } = {}) {
   const out = [];
   const T = today();
   sch.forEach(x => x.tasks.forEach(t => {
-    const base = `${partLabel(p)} · ${t.is.ad || 'Ek adım'}${t.is.detay ? `\n${t.is.detay}` : ''}\nPersonel: ${personName(t.personelId)}\nKayıt: ${trDate(x.r.tarih)} · ${fmt(x.qty, 0)} adet${x.r.lot ? ' · Lot ' + x.r.lot : ''}\nSüre: ${fmt(taskHours(t.is, p), 2)} sa/adet · toplam ${fmtH(t.hours)}`;
+    const inc = t.is.k === 'dokum' ? dokumIncluded(x.r) : [];
+    const base = `${partLabel(p)} · ${t.is.ad || 'Ek adım'}${t.is.detay ? `\n${t.is.detay}` : ''}${inc.length ? `\nİçinde: ${inc.join(', ')} (ayrı süre yok)` : ''}\nPersonel: ${personName(t.personelId)}\nKayıt: ${trDate(x.r.tarih)} · ${fmt(x.qty, 0)} adet${x.r.lot ? ' · Lot ' + x.r.lot : ''}\nSüre: ${fmt(taskHours(t.is, p), 2)} sa/adet · toplam ${fmtH(t.hours)}`;
     const lbl = withPart ? `${p.kod || p.ad} · ${t.is.ad || 'Ek adım'}` : personName(t.personelId);
     const short = withPart ? (p.kod || '') : t.personelId ? initials(personName(t.personelId)) : '?';
     const mk = (bas, bit, h, hrs, extra) => out.push({ s: { tur: 'is', bas, bit, durum: bit < T ? 'Tamamlandı' : 'Planlandı' }, h, t, x, m: mold(x.r.kalipId) || {}, link: '#uretim', icon: '', color: isColor(t.is), tip: base + extra, label: lbl, short });
@@ -125,7 +126,7 @@ function prodRows(p, { onlyOpen = false, mode = 'gun', grp } = {}) {
   const all = prodTaskBars(p, sch, { mode });
   const rows = taskDefs(p).map(is => {
     const bars = all.filter(b => b.t.is.id === is.id).filter(keep);
-    return bars.length ? { cls: 'g-seg g-ptask', grp: g, label: `<span class="g-dot" style="background:${isColor(is)}"></span>${esc(is.ad || 'Ek adım')}${is.birlesim ? ` <span class="muted">${esc(sekilTxt(is.sekil))}</span>` : ''} <span class="muted small">${fmt(taskHours(is, p), 2)} sa</span>`, bars } : null;
+    return bars.length ? { cls: 'g-seg g-ptask', grp: g, label: `<span class="g-dot" style="background:${isColor(is)}"></span>${esc(is.ad || 'Ek adım')}${is.birlesim ? ` <span class="muted">${esc(sekilTxt(is.sekil))}</span>` : ''} <span class="muted small">${fmt(taskHours(is, p), 2)} sa</span>${is.k === 'dokum' && sch.some(x => dokumIncluded(x.r).length) ? `<div class="g-sub">${esc(dokumIncludedTxt(sch.find(x => dokumIncluded(x.r).length).r))}</div>` : ''}`, bars } : null;
   }).filter(Boolean);
   return head.bars.length || rows.length ? [head, ...rows] : [];
 }

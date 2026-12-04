@@ -544,8 +544,20 @@ function assemblyChildren(r) {
   return { save, del: old.filter(c => !comps.some(b => b.parcaId === c.parcaId)) };
 }
 /** Kaydın işleri: parçanın iş tanımları; kayıtta kapatılan (kapali) işler çıkarılır. */
+/** Kalıp tamiri ve ayırıcı uygulaması parça üretiminin (dökümün) içindedir: ayrı süre / ayrı çubuk yoktur */
+const DOKUM_DAHIL = ['tamir', 'ayirici'];
+const inDokum = is => DOKUM_DAHIL.includes(is?.k);
+/** Dökümün içinde yapılan işlerin adları (kayıtta kapatılmamış olanlar) */
+const dokumIncluded = r => (S.params.uretimIsleri || []).filter(is => {
+  if (!inDokum(is)) return false;
+  if (!r?.isler) return true;
+  const x = r.isler.find(y => y.isId === is.id);
+  return x ? !x.kapali : false; // eski kayıtlarda listede olmayan standart iş kapalıdır
+}).map(is => is.ad);
+/** Dökümün içindeki işlerin kısa metni: "kalıp tamiri + ayırıcı uygulaması dahil" */
+const dokumIncludedTxt = r => { const l = dokumIncluded(r); return l.length ? l.map(x => x.toLocaleLowerCase('tr')).join(' + ') + ' dahil' : ''; };
 function recTasks(r) {
-  const defs = taskDefs(part(r.parcaId));
+  const defs = taskDefs(part(r.parcaId)).filter(is => !inDokum(is));
   const list = defs.map(is => {
     const x = r.isler ? r.isler.find(y => y.isId === is.id) : null;
     if (r.isler && (x ? x.kapali : !is.ek)) return null; // eski kayıtlarda listede olmayan standart iş kapalıdır

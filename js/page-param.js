@@ -167,10 +167,10 @@
     fields: [
       { key: 'renk', label: 'Renk', type: 'color', w: '50px' },
       { key: 'ad', label: 'İş', ph: 'ör. Parça astarlama' },
-      { key: 'saat', label: 'Süre (saat/adet)', type: 'number', w: '110px', hide: r => r.k === 'dokum' },
+      { key: 'saat', label: 'Süre (saat/adet)', type: 'number', w: '110px', hide: r => r.k === 'dokum' || inDokum(r) },
       { key: 'gecikme', label: 'Gecikme (iş günü)', type: 'number', w: '120px' },
       { key: 'personelId', label: 'Varsayılan personel', type: 'select', options: () => [{ v: '', t: '— atanmadı —' }, ...P.personel.map(x => ({ v: x.id, t: x.ad }))] },
-      { key: 'k', label: '', type: 'calc', calc: r => r.k === 'dokum' ? '<span class="badge">operatör = kayıttaki operatör · süre = parçanın döküm süresi</span>' : '' }
+      { key: 'k', label: '', type: 'calc', calc: r => r.k === 'dokum' ? '<span class="badge">operatör = kayıttaki operatör · süre = parçanın döküm süresi</span>' : inDokum(r) ? '<span class="badge">dökümün içinde · ayrı süre yok</span>' : '' }
     ]
   }));
   rowEditor($('#ed-yon'), {
