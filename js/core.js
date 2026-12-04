@@ -475,23 +475,65 @@ const recMolds = r => Math.max(1, Math.round(num(r.kalipSayisi)) || 1);
 const recCap = r => partDailyCap(part(r.parcaId)) * recMolds(r);
 /** Kalıbın toplam ömrü (baskı): tek kalıp ömrü × kalıp adedi */
 const moldLife = m => num(m.omur) * moldCopies(m);
-/* ---------- Parçaya özel ek üretim adımları (montaj, braket yapıştırma vb.) ----------
- * p.ekIsler: [{ id, ad, gecikme, personelId, sureAdet (saat/adet), bilesenId, bilesenAdet, renk, not }]
- * bilesenId doluysa bu adımda başka bir parça (bilesenAdet adet) bu parçaya birleştirilir. */
-const EK_RENK = '#5c6bc0';
-const EK_IS_ONERI = ['Braket yapıştırma', 'Parça birleştirme / montaj', 'Bağlantı elemanı / insert', 'Delik delme / kesim', 'Astarlama', 'Boya', 'Paketleme'];
-/** Parçanın tüm üretim işleri: standart işler + parçaya özel ek adımlar */
-const taskDefs = p => [...(S.params.uretimIsleri || []), ...((p && p.ekIsler) || []).map(e => ({ ...e, ek: true, renk: e.renk || EK_RENK }))];
-/** Birleştirme kontrolü: her bileşen için gereken ve üretilen/planlanan sağlam adet. extra: kaydedilmemiş kaydın adedi, haric: hariç tutulacak kayıt */
+/* ---------- Montaj parçaları ve parçaya özel ek üretim adımları ----------
+ * Montaj parçası (p.montaj): kendi kalıbı / dökümü yoktur, p.bilesenler: [{ id, parcaId, adet }] parçalarından oluşur.
+ * Montaj parçasının üretim kaydı girilince her bileşen için bağlı üretim kaydı (montajKayitId) otomatik oluşturulur.
+ * p.ekIsler: [{ id, tur ('birlesim' | 'diger'), ad, sekil ('civata' | 'yapistirma'), bilesenId, gecikme, personelId, sureAdet (saat/adet), renk, not }]
+ * Birleştirme adımları yalnızca montaj parçalarında vardır; braket yapıştırma vb. her parçada olabilir.
+ * Tekil parçada gecikme dökümden, montaj parçasında bileşenlerin hazır olmasından sonraki iş günüdür. */
+const EK_RENK = '#5c6bc0', BIRLESIM_RENK = '#00897b';
+const BIRLESIM_SEKILLERI = [{ v: 'civata', t: 'Cıvatalı' }, { v: 'yapistirma', t: 'Yapıştırma' }];
+const EK_IS_ONERI = ['Braket yapıştırma', 'Bağlantı elemanı / insert', 'Delik delme / kesim', 'Astarlama', 'Boya', 'Paketleme'];
+const isAssembly = p => !!(p && p.montaj);
+/** Montaj parçasının geçerli bileşenleri */
+const partComps = p => isAssembly(p) ? (p.bilesenler || []).filter(b => b.parcaId && part(b.parcaId) && b.parcaId !== p.id) : [];
+const compQty = b => Math.max(1, num(b.adet) || 1);
+/** Bir parçanın kullanıldığı montaj parçaları */
+const usedInAssemblies = id => S.parts.filter(a => partComps(a).some(b => b.parcaId === id));
+const sekilTxt = v => BIRLESIM_SEKILLERI.find(x => x.v === v)?.t || '';
+/** Ek adımın adı ve açıklaması */
+function ekDef(e, p) {
+  const b = e.tur === 'birlesim';
+  const comp = b && e.bilesenId ? part(e.bilesenId) : null;
+  const ad = e.ad || (b ? `Birleştirme${e.sekil ? ' (' + sekilTxt(e.sekil).toLocaleLowerCase('tr') + ')' : ''}` : 'Ek adım');
+  const detay = b ? [sekilTxt(e.sekil) || 'şekil seçilmedi', comp ? `${comp.kod || comp.ad} × ${fmt(compQty(partComps(p).find(x => x.parcaId === comp.id) || {}), 0)}` : 'tüm bileşenler'].join(' · ') : '';
+  return { ...e, ad, detay, ek: true, birlesim: b, renk: e.renk || (b ? BIRLESIM_RENK : EK_RENK) };
+}
+/** Parçanın tüm üretim işleri: tekil parçada standart işler + ek adımlar, montaj parçasında yalnızca montaj adımları */
+const taskDefs = p => isAssembly(p) ? (p.ekIsler || []).map(e => ekDef(e, p))
+  : [...(S.params.uretimIsleri || []), ...((p && p.ekIsler) || []).filter(e => e.tur !== 'birlesim').map(e => ekDef(e, p))];
+/** Montaj bileşen kontrolü: her bileşen için gereken ve üretilen/planlanan adet. extra: kaydedilmemiş kaydın adedi, haric: hariç tutulacak kayıt */
 function assemblyCheck(p, { extra = 0, haric = '' } = {}) {
-  const sum = pid => S.prods.filter(r => r.parcaId === pid && r.id !== haric).reduce((t, r) => t + num(r.adet), 0);
-  const own = sum(p.id) + num(extra);
-  return (p.ekIsler || []).filter(e => e.bilesenId).map(e => {
-    const need = own * (num(e.bilesenAdet) || 1), have = sum(e.bilesenId);
-    return { e, comp: part(e.bilesenId), need, have, ok: have >= need };
+  const sum = pid => S.prods.filter(r => r.parcaId === pid && r.id !== haric && r.montajKayitId !== haric).reduce((t, r) => t + num(r.adet), 0);
+  const own = S.prods.filter(r => r.parcaId === p.id && r.id !== haric).reduce((t, r) => t + num(r.adet) + num(r.fireAdet), 0) + num(extra);
+  return partComps(p).map(b => {
+    const need = own * compQty(b), have = sum(b.parcaId) + (haric ? num(extra) * compQty(b) : 0);
+    return { b, comp: part(b.parcaId), need, have, ok: have >= need };
   });
 }
-/** Kaydın işleri: standart işler + parçanın ek adımları. Kayıtta kapatılan (kapali) işler çıkarılır. */
+/** Plana göre hammadde satırları ve işçilik saati (n adet) */
+const planUsage = (p, n) => Object.entries(partPlan(p).usage).map(([mid, q]) => ({ id: uid(), malzemeId: mid, miktar: +(q * n).toFixed(3) }));
+const planHours = (p, n) => +(((isAssembly(p) ? 0 : num(p.sure)) + (p.ekIsler || []).filter(e => isAssembly(p) || e.tur !== 'birlesim').reduce((t, e) => t + num(e.sureAdet), 0)) * n).toFixed(2);
+/**
+ * Montaj kaydının bileşen kayıtlarını oluşturur / günceller. Dönüş: { save: [kayıtlar], del: [kayıtlar] } (S.prods'a dokunmaz).
+ * Bileşen kaydı elle düzenlenmemişse (oto) hammadde ve süre de plana göre yenilenir.
+ */
+function assemblyChildren(r) {
+  const p = part(r.parcaId), n = num(r.adet) + num(r.fireAdet);
+  const old = S.prods.filter(c => c.montajKayitId === r.id);
+  const comps = partComps(p);
+  const save = comps.map(b => {
+    const cp = part(b.parcaId), qty = n * compQty(b);
+    const ex = old.find(c => c.parcaId === b.parcaId);
+    const c = ex ? clone(ex) : { id: uid(), parcaId: b.parcaId, fireAdet: 0, personelId: (S.params.uretimIsleri || []).find(x => x.k === 'dokum')?.personelId || '', fireNedeni: '', not: '', oto: true, montajKayitId: r.id };
+    if (!ex) { const m = S.molds.find(m => m.parcaId === b.parcaId); c.kalipId = m?.id || ''; c.kalipSayisi = moldCopies(m); }
+    Object.assign(c, { tarih: r.tarih, projeId: cp.projeId || r.projeId || '', adet: qty, lot: r.lot || c.lot || '' });
+    if (c.oto) { c.kullanim = planUsage(cp, qty + num(c.fireAdet)); c.sure = planHours(cp, qty + num(c.fireAdet)); }
+    return c;
+  });
+  return { save, del: old.filter(c => !comps.some(b => b.parcaId === c.parcaId)) };
+}
+/** Kaydın işleri: parçanın iş tanımları; kayıtta kapatılan (kapali) işler çıkarılır. */
 function recTasks(r) {
   const defs = taskDefs(part(r.parcaId));
   const list = defs.map(is => {
@@ -503,28 +545,54 @@ function recTasks(r) {
   list.forEach(x => { if (x.is.k === 'dokum') x.personelId = r.personelId || x.personelId; });
   return list;
 }
+/** Bir işin günleri: her baz günden gecikme kadar iş günü sonra, personelin çalıştığı ilk gün */
+const taskDay = (d, g, pid) => g ? shiftWork(addDays(d, 1), g - 1, pid) : nextWorkday(d, pid);
 /**
  * Üretim kayıtlarını çalışma takvimine yayar. Her parça için kayıtlar tarih sırasıyla art arda dizilir:
  * döküm günleri = (sağlam + fire) / günlük kapasite kadar, operatörün çalıştığı günlerdir; önceki kaydın dökümü bitmeden başlamaz.
  * Diğer işler her döküm gününden "gecikme" kadar iş günü sonra, kendi personelinin çalıştığı ilk güne düşer.
+ * ready: her döküm gününün parçalarının tüm işleri bittiği gün ve adedi (montaj planı için).
+ * Montaj parçasında döküm yoktur: baz günler, bileşen kayıtlarındaki parçaların hazır olduğu günün ertesidir.
  */
-function prodSchedule(partId) {
+function prodSchedule(partId, memo = {}) {
+  if (memo[partId]) return memo[partId];
+  const p = part(partId);
+  const recs = S.prods.filter(r => r.parcaId === partId && r.tarih && num(r.adet) + num(r.fireAdet) > 0).sort((a, b) => a.tarih.localeCompare(b.tarih));
+  if (isAssembly(p)) return memo[partId] = recs.map(r => assemblySchedule(r, p, memo));
   let next = '';
-  return S.prods.filter(r => r.parcaId === partId && r.tarih && num(r.adet) + num(r.fireAdet) > 0)
-    .sort((a, b) => a.tarih.localeCompare(b.tarih))
-    .map(r => {
-      const cap = recCap(r), qty = num(r.adet) + num(r.fireAdet), n = Math.max(1, Math.ceil(qty / cap));
-      let x = nextWorkday(next && next > r.tarih ? next : r.tarih, r.personelId);
-      const days = [];
-      for (let i = 0; i < n; i++) { days.push(x); x = nextWorkday(addDays(x, 1), r.personelId); }
-      next = addDays(days[days.length - 1], 1);
-      const tasks = recTasks(r).map(t => {
-        const g = num(t.is.gecikme);
-        const td = [...new Set(days.map(d => g ? shiftWork(addDays(d, 1), g - 1, t.personelId) : nextWorkday(d, t.personelId)))].sort();
-        return { ...t, days: td };
-      });
-      return { r, qty, n, cap, molds: recMolds(r), days, bas: days[0], bit: days[days.length - 1], tasks };
-    });
+  return memo[partId] = recs.map(r => {
+    const cap = recCap(r), qty = num(r.adet) + num(r.fireAdet), n = Math.max(1, Math.ceil(qty / cap));
+    let x = nextWorkday(next && next > r.tarih ? next : r.tarih, r.personelId);
+    const days = [];
+    for (let i = 0; i < n; i++) { days.push(x); x = nextWorkday(addDays(x, 1), r.personelId); }
+    next = addDays(days[days.length - 1], 1);
+    const rt = recTasks(r);
+    const tasks = rt.map(t => ({ ...t, days: [...new Set(days.map(d => taskDay(d, num(t.is.gecikme), t.personelId)))].sort() }));
+    const ready = days.map((d, i) => ({ d: rt.reduce((m, t) => { const y = taskDay(d, num(t.is.gecikme), t.personelId); return y > m ? y : m; }, d), q: Math.min(cap, qty - i * cap) }));
+    return { r, qty, n, cap, molds: recMolds(r), days, bas: days[0], bit: days[days.length - 1], tasks, ready };
+  });
+}
+/** Montaj kaydının planı: k. montajın bileşenleri hazır olunca (ertesi iş günü) montaj adımları başlar */
+function assemblySchedule(r, p, memo) {
+  const qty = num(r.adet) + num(r.fireAdet);
+  const unitReady = new Array(qty).fill(r.tarih);
+  let eksik = 0;
+  partComps(p).forEach(b => {
+    const ch = S.prods.find(c => c.montajKayitId === r.id && c.parcaId === b.parcaId);
+    const x = ch && prodSchedule(b.parcaId, memo).find(y => y.r.id === ch.id);
+    const list = x ? x.ready.flatMap(y => Array(Math.max(0, Math.round(y.q))).fill(y.d)) : [];
+    const k = compQty(b);
+    for (let u = 0; u < qty; u++) {
+      const d = list[(u + 1) * k - 1] || list[list.length - 1];
+      if (!list[(u + 1) * k - 1]) eksik = Math.max(eksik, qty - u);
+      if (d && d > unitReady[u]) unitReady[u] = d;
+    }
+  });
+  const days = [...new Set(unitReady.map(d => d === r.tarih ? nextWorkday(d) : nextWorkday(addDays(d, 1))))].sort();
+  const counts = days.map(d => unitReady.filter(u => (u === r.tarih ? nextWorkday(u) : nextWorkday(addDays(u, 1))) === d).length);
+  const tasks = recTasks(r).map(t => ({ ...t, days: [...new Set(days.map(d => taskDay(d, num(t.is.gecikme), t.personelId)))].sort() }));
+  const last = tasks.flatMap(t => t.days).sort().pop() || days[days.length - 1];
+  return { r, qty, n: days.length, cap: Math.max(1, ...counts), molds: 1, days, bas: days[0], bit: last, tasks, ready: [], montaj: true, eksik };
 }
 /** Ardışık günleri parçalara ayırır: ['01','02','04'] → [['01','02'],['04']] */
 function dayRuns(days) {

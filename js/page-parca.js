@@ -14,8 +14,8 @@
         const adet = S.prods.filter(x => x.parcaId === p.id).reduce((t, x) => t + num(x.adet), 0);
         return `<a class="part-card" href="#parca/${p.id}">
           <div class="thumb">${p.gorsel ? `<img src="${p.gorsel}" alt="">` : `<span>${p.stpAd ? 'Görsel yok' : 'STP yok'}</span>`}</div>
-          <div class="pc-body"><div class="pc-kod">${esc(p.kod || '—')} ${p.projeId ? `<span class="proj-tag">${esc(projCode(p.projeId))}</span>` : ''}</div><div class="pc-ad">${esc(p.ad || 'İsimsiz parça')}</div>
-          <div class="pc-meta"><span>${esc(nameOf(S.params.yontemler, p.yontemId, ''))}</span><span>${pl.agirlik ? '≈ ' + fmt(pl.agirlik, 2) + ' kg' : ''}</span></div>
+          <div class="pc-body"><div class="pc-kod">${esc(p.kod || '—')} ${p.projeId ? `<span class="proj-tag">${esc(projCode(p.projeId))}</span>` : ''}${isAssembly(p) ? ` <span class="badge mnt-b">Montaj · ${partComps(p).length} bileşen</span>` : ''}</div><div class="pc-ad">${esc(p.ad || 'İsimsiz parça')}</div>
+          <div class="pc-meta"><span>${isAssembly(p) ? esc(partComps(p).map(b => (part(b.parcaId).kod || part(b.parcaId).ad) + (compQty(b) > 1 ? ' ×' + compQty(b) : '')).join(' + ')) : esc(nameOf(S.params.yontemler, p.yontemId, ''))}</span><span>${pl.agirlik ? '≈ ' + fmt(pl.agirlik, 2) + ' kg' : ''}</span></div>
           <div class="pc-nums"><span><b>${fmt(p.alan)}</b> m²</span><span><b>${(p.katmanlar || []).length}</b> katman</span><span><b>${fmt(adet, 0)}</b> üretildi</span><span><b>${money(pl.cost)}</b>/adet</span></div></div></a>`;
       }).join('') : `<div class="empty big">Henüz parça yok. “Yeni parça” ile başlayın.</div>`;
     };
@@ -41,19 +41,21 @@
       <section class="card">
         <h2>Genel bilgiler</h2>
         <div class="form-grid g2">
+          <label>Parça türü<select data-f="montaj" id="tur-sel"><option value="">Tekil parça (kalıptan döküm)</option><option value="1">Montaj parçası (birden çok parçanın birleşimi)</option></select></label>
+          <span class="only-montaj hint" style="align-self:end">Montaj parçasının kalıbı ve laminasyonu yoktur; bileşenleri aşağıda tanımlanır.</span>
           <label>Proje<span class="inp-btn"><select data-f="projeId">${opts(S.projects, null, { empty: '— proje seçilmedi —', label: projLabel })}</select><a class="btn sm" id="proje-git" title="Projeye git">→</a></span></label>
           <label>Parça kodu<input data-f="kod"></label>
           <label>Parça adı<input data-f="ad"></label>
-          <label>Üretim yöntemi<select data-f="yontemId">${opts(P.yontemler)}</select></label>
-          <label>Alan kaynağı<select data-f="alanKaynagi">${ALAN_KAYNAKLARI.map(x => `<option value="${x.v}">${esc(x.t)}</option>`).join('')}</select></label>
-          <label>Laminasyon alanı (m²)<input type="number" step="any" data-f="alan" id="alan-in"><small id="alan-not"></small></label>
-          <label>Fire oranı (%)<input type="number" step="any" data-f="fire" placeholder="varsayılan: ${fmt(P.genel.fireOrani)}"></label>
-          <label>Laminasyon süresi (saat/adet)<input type="number" step="any" data-f="sure"></label>
-          <label>Kalıp başına günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukAdet" placeholder="varsayılan: ${fmt(partDailyCap({}), 2)}"><small>Birden çok kalıpla üretimde kalıp sayısıyla çarpılır</small></label>
-          <label>Ağırlık hedefi (kg)<input type="number" step="any" data-f="hedefKg"></label>
+          <label class="only-tekil">Üretim yöntemi<select data-f="yontemId">${opts(P.yontemler)}</select></label>
+          <label class="only-tekil">Alan kaynağı<select data-f="alanKaynagi">${ALAN_KAYNAKLARI.map(x => `<option value="${x.v}">${esc(x.t)}</option>`).join('')}</select></label>
+          <label class="only-tekil">Laminasyon alanı (m²)<input type="number" step="any" data-f="alan" id="alan-in"><small id="alan-not"></small></label>
+          <label class="only-tekil">Fire oranı (%)<input type="number" step="any" data-f="fire" placeholder="varsayılan: ${fmt(P.genel.fireOrani)}"></label>
+          <label class="only-tekil">Laminasyon süresi (saat/adet)<input type="number" step="any" data-f="sure"></label>
+          <label class="only-tekil">Kalıp başına günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukAdet" placeholder="varsayılan: ${fmt(partDailyCap({}), 2)}"><small>Birden çok kalıpla üretimde kalıp sayısıyla çarpılır</small></label>
+          <label class="only-tekil">Ağırlık hedefi (kg)<input type="number" step="any" data-f="hedefKg"></label>
         </div>
-        <h3>Reçine sistemi ve jelkot</h3>
-        <div class="form-grid g2">
+        <h3 class="only-tekil">Reçine sistemi ve jelkot</h3>
+        <div class="form-grid g2 only-tekil">
           <label>Reçine<select data-f="recineId">${opts(byTur('Reçine'), null, { empty: '— yok —' })}</select></label>
           <label>Reçine / elyaf oranı<input type="number" step="any" data-f="recineOrani" placeholder="otomatik (yönteme / elyafa göre)"><small>Boş bırakın: oran yönteme veya elyaf türüne göre otomatik seçilir</small></label>
           <label>Katalizör / sertleştirici<select data-f="katalizorId">${opts(byTur('Katalizör'), null, { empty: '— yok —' })}</select></label>
@@ -83,24 +85,29 @@
       </section>
     </div>
 
+    <section class="card only-montaj">
+      <div class="card-head"><h2>Montaj bileşenleri</h2><span class="hint">Bu montajı oluşturan parçalar ve bir montaj için gereken adet. Montajın üretim kaydı girildiğinde her bileşenin üretim kaydı (döküm, trimleme ve kendi ek adımlarıyla) otomatik oluşturulur.</span></div>
+      <div id="ed-bil"></div>
+    </section>
+
     <section class="card">
-      <div class="card-head"><h2>Katman dizilimi</h2><span class="hint">1. katman kalıp yüzeyine (jelkot üzerine) gelir. Kapsam %: lokal takviyeler için alanın yüzdesi.</span></div>
-      <div class="layup">
+      <div class="card-head only-tekil"><h2>Katman dizilimi</h2><span class="hint">1. katman kalıp yüzeyine (jelkot üzerine) gelir. Kapsam %: lokal takviyeler için alanın yüzdesi.</span></div>
+      <div class="layup only-tekil">
         <div id="ed-kat"></div>
         <div class="stack" id="stack"></div>
       </div>
-      <h3>Ek sarf malzemeleri (adet başına)</h3>
+      <h3>Ek sarf malzemeleri (adet başına)</h3><p class="hint only-montaj">Montajda kullanılan cıvata, somun, yapıştırıcı, braket vb.</p>
       <div id="ed-sarf"></div>
     </section>
 
     <section class="card">
-      <div class="card-head"><h2>Ek üretim adımları</h2><span class="hint">Döküm ve trimlemeden sonra bu parçaya özel yapılan işler: braket yapıştırma, başka parçayla birleştirme / montaj vb. Her üretim kaydına otomatik eklenir ve Üretim Planı'nda personele göre gösterilir. Braket, yapıştırıcı gibi malzemeleri yukarıdaki ek sarf listesine ekleyin.</span></div>
+      <div class="card-head"><h2 id="ek-baslik">Ek üretim adımları</h2><span class="hint" id="ek-hint"></span></div>
       <div id="ed-ek"></div>
       <datalist id="ek-oneri">${EK_IS_ONERI.map(x => `<option>${esc(x)}</option>`).join('')}</datalist>
       <div id="ek-kontrol"></div>
     </section>
 
-    <section class="card calc-card"><div class="card-head"><h2>Otomatik malzeme hesabı (1 adet)</h2><span class="hint">Yüzey alanı × katman dizilimi → elyaf, reçine ve öngörülen parça ağırlığı</span></div><div id="hesap"></div></section>
+    <section class="card calc-card only-tekil"><div class="card-head"><h2>Otomatik malzeme hesabı (1 adet)</h2><span class="hint">Yüzey alanı × katman dizilimi → elyaf, reçine ve öngörülen parça ağırlığı</span></div><div id="hesap"></div></section>
 
     <div class="layout-2">
       <section class="card"><h2>Planlanan tüketim ve maliyet (1 adet, fire dahil)</h2><div id="plan"></div></section>
@@ -118,10 +125,19 @@
       note.textContent = k === 'elle' ? '' : (mt ? `STP toplam yüzey ${fmt(mt.alanM2, 3)} m²${k === 'stp-yarim' ? ' ÷ 2' : ''}` : 'STP modeli yüklenince otomatik dolar');
     }
     const projLink = () => { const a = $('#proje-git'); a.href = p.projeId ? '#proje/' + p.projeId : '#projeler'; };
+    const setKind = () => { el.classList.toggle('is-montaj', isAssembly(p)); el.classList.toggle('is-tekil', !isAssembly(p)); };
     bindForm(el, p, k => {
       if (k === 'projeId') projLink();
+      if (k === 'montaj') {
+        p.montaj = !!p.montaj; p.bilesenler ||= [];
+        // tekil parçada birleştirme adımı olmaz
+        if (!p.montaj && p.ekIsler.some(e => e.tur === 'birlesim')) { p.ekIsler = p.ekIsler.filter(e => e.tur !== 'birlesim'); toast('Birleştirme adımları kaldırıldı (yalnızca montaj parçalarında olur)'); }
+        setKind(); drawEk(); drawRel();
+      }
       save(); refresh();
     });
+    $('#tur-sel').value = p.montaj ? '1' : '';
+    setKind();
     projLink();
 
     const layerOf = r => partPlan(p).layers.find(l => l.L === r);
@@ -153,28 +169,55 @@
     });
 
     p.ekIsler ||= [];
+    p.bilesenler ||= [];
     const trimG = num((S.params.uretimIsleri || []).find(x => x.k === 'trim')?.gecikme);
-    const drawEkCheck = () => {
-      const ch = assemblyCheck(p);
-      $('#ek-kontrol').innerHTML = ch.length ? `<h3>Birleştirilecek parçalar</h3><table class="grid"><thead><tr><th>Parça</th><th class="r">Birim başına</th><th class="r">Gereken</th><th class="r">Üretilen / planlanan</th><th></th></tr></thead><tbody>
-        ${ch.map(c => `<tr><td>${c.comp ? `<a href="#parca/${c.comp.id}">${esc(partLabel(c.comp))}</a>` : '<span class="muted">(silinmiş)</span>'}</td><td class="r">${fmt(num(c.e.bilesenAdet) || 1, 0)}</td><td class="r">${fmt(c.need, 0)}</td><td class="r">${fmt(c.have, 0)}</td><td>${c.ok ? '<span class="pos">✓ yeterli</span>' : `<span class="neg">${fmt(c.need - c.have, 0)} adet eksik</span>`}</td></tr>`).join('')}
-        </tbody></table><p class="hint">Gereken = bu parçanın üretim kayıtlarındaki sağlam adet × birim başına adet. Üretilen / planlanan = birleşen parçanın üretim kayıtlarındaki sağlam adet.</p>` : '';
-    };
-    rowEditor($('#ed-ek'), {
-      rows: p.ekIsler, addLabel: 'Adım ekle', reorder: true, onChange: () => { save(); drawEkCheck(); refresh(); },
-      newRow: () => ({ id: uid(), ad: '', gecikme: trimG + 1, personelId: '', sureAdet: '', bilesenId: '', bilesenAdet: '', renk: EK_RENK, not: '' }),
+    const compOpts = () => [{ v: '', t: '— seçiniz —' }, ...S.parts.filter(x => x.id !== p.id && !isAssembly(x)).sort((a, b) => (a.kod || '').localeCompare(b.kod || '', 'tr')).map(x => ({ v: x.id, t: [x.projeId ? projCode(x.projeId) + ' ·' : '', partLabel(x)].filter(Boolean).join(' ') }))];
+    rowEditor($('#ed-bil'), {
+      rows: p.bilesenler, addLabel: 'Bileşen ekle', reorder: true, onChange: () => { save(); drawEk(); drawEkCheck(); },
+      newRow: () => ({ id: uid(), parcaId: '', adet: 1 }),
       fields: [
-        { key: 'renk', label: 'Renk', type: 'color', w: '50px' },
-        { key: 'ad', label: 'Adım', ph: 'ör. Braket yapıştırma', list: 'ek-oneri' },
-        { key: 'bilesenId', label: 'Birleştirilen parça', type: 'select', rerender: true, options: () => [{ v: '', t: '— yok —' }, ...S.parts.filter(x => x.id !== p.id).map(x => ({ v: x.id, t: partLabel(x) }))] },
-        { key: 'bilesenAdet', label: 'Adet', type: 'number', w: '70px', hide: r => !r.bilesenId, ph: '1' },
-        { key: 'gecikme', label: 'Dökümden sonra (iş günü)', type: 'number', w: '110px' },
-        { key: 'personelId', label: 'Varsayılan personel', type: 'select', options: () => [{ v: '', t: '— atanmadı —' }, ...S.params.personel.map(x => ({ v: x.id, t: x.ad }))] },
-        { key: 'sureAdet', label: 'Süre (saat/adet)', type: 'number', w: '90px' },
-        { key: 'not', label: 'Not' }
-      ]
+        { key: 'parcaId', label: 'Parça', type: 'select', options: compOpts, w: '38%', rerender: true },
+        { key: 'adet', label: 'Montaj başına adet', type: 'number', w: '110px' },
+        { key: 'kalip', label: 'Kalıp', type: 'calc', calc: r => { const ms = S.molds.filter(m => m.parcaId === r.parcaId); return ms.length ? ms.map(m => `<a href="#kalip/${m.id}">${esc(m.kod || m.ad)}</a>${moldCopies(m) > 1 ? ` <span class="muted">(${moldCopies(m)} kalıp)</span>` : ''}`).join(', ') : r.parcaId ? '<span class="neg">kalıp yok</span>' : ''; } },
+        { key: 'kap', label: 'Günlük üretim', type: 'calc', calc: r => r.parcaId ? fmt(partDailyCap(part(r.parcaId)) * moldCopies(S.molds.find(m => m.parcaId === r.parcaId)), 2) + ' /gün' : '' },
+        { key: 'mal', label: 'Plan. birim maliyet', type: 'calc', calc: r => { const c = part(r.parcaId); return c ? money(partPlan(c).cost * compQty(r)) : ''; } }
+      ],
+      footer: rows => { const t = rows.reduce((s, r) => { const c = part(r.parcaId); return s + (c ? partPlan(c).cost * compQty(r) : 0); }, 0); return t ? `<tr><td colspan="5">Bileşenlerin planlanan hammaddesi (1 montaj)</td><td class="r">${money(t)}</td><td></td></tr>` : ''; }
     });
-    drawEkCheck();
+    const drawEkCheck = () => {
+      const ch = isAssembly(p) ? assemblyCheck(p) : [];
+      const used = usedInAssemblies(p.id);
+      $('#ek-kontrol').innerHTML = (ch.length && S.prods.some(r => r.parcaId === p.id) ? `<h3>Bileşen durumu</h3><table class="grid"><thead><tr><th>Bileşen</th><th class="r">Montaj başına</th><th class="r">Gereken</th><th class="r">Üretilen / planlanan</th><th></th></tr></thead><tbody>
+        ${ch.map(c => `<tr><td><a href="#parca/${c.comp.id}">${esc(partLabel(c.comp))}</a></td><td class="r">${fmt(compQty(c.b), 0)}</td><td class="r">${fmt(c.need, 0)}</td><td class="r">${fmt(c.have, 0)}</td><td>${c.ok ? '<span class="pos">✓ yeterli</span>' : `<span class="neg">${fmt(c.need - c.have, 0)} adet eksik</span>`}</td></tr>`).join('')}
+        </tbody></table><p class="hint">Gereken = montaj kayıtlarındaki adet (sağlam + fire) × montaj başına adet. Üretilen / planlanan = bileşenin tüm üretim kayıtlarındaki sağlam adet.</p>` : '')
+        + (used.length ? `<p class="hint">Bu parça şu montajlarda kullanılıyor: ${used.map(a => `<a href="#parca/${a.id}">${esc(partLabel(a))}</a>`).join(', ')}</p>` : '');
+    };
+    function drawEk() {
+      const mnt = isAssembly(p);
+      $('#ek-baslik').textContent = mnt ? 'Montaj adımları' : 'Ek üretim adımları';
+      $('#ek-hint').textContent = mnt
+        ? 'Bileşenler hazır olduktan sonra yapılan işler: birleştirme (cıvatalı / yapıştırma), braket yapıştırma, kontrol vb. Montajın her üretim kaydına otomatik eklenir ve Üretim Planı\'nda personele göre gösterilir.'
+        : 'Döküm ve trimlemeden sonra bu parçaya özel yapılan işler: braket yapıştırma, insert, delik delme vb. Her üretim kaydına otomatik eklenir. Parçaları birleştirmek için ayrı bir montaj parçası tanımlayın (Parça türü: Montaj parçası).';
+      const compSel = () => [{ v: '', t: 'Tüm bileşenler' }, ...partComps(p).map(b => ({ v: b.parcaId, t: partLabel(part(b.parcaId)) + (compQty(b) > 1 ? ' × ' + compQty(b) : '') }))];
+      const isB = r => r.tur === 'birlesim';
+      rowEditor($('#ed-ek'), {
+        rows: p.ekIsler, addLabel: mnt ? 'Montaj adımı ekle' : 'Adım ekle', reorder: true, onChange: () => { save(); drawEkCheck(); refresh(); },
+        newRow: () => mnt ? { id: uid(), tur: 'birlesim', sekil: 'civata', ad: '', bilesenId: '', gecikme: 0, personelId: '', sureAdet: '', renk: BIRLESIM_RENK, not: '' } : { id: uid(), tur: 'diger', ad: '', gecikme: trimG + 1, personelId: '', sureAdet: '', renk: EK_RENK, not: '' },
+        fields: [
+          { key: 'renk', label: 'Renk', type: 'color', w: '50px' },
+          ...(mnt ? [{ key: 'tur', label: 'Tür', type: 'select', rerender: true, w: '130px', options: [{ v: 'birlesim', t: 'Birleştirme' }, { v: 'diger', t: 'Diğer iş' }], onSet: r => { r.renk = isB(r) ? BIRLESIM_RENK : EK_RENK; if (isB(r) && !r.sekil) r.sekil = 'civata'; } },
+            { key: 'sekil', label: 'Birleştirme şekli', type: 'select', w: '130px', hide: r => !isB(r), options: BIRLESIM_SEKILLERI },
+            { key: 'bilesenId', label: 'Birleştirilen', type: 'select', hide: r => !isB(r), options: compSel }] : []),
+          { key: 'ad', label: 'Adım adı', ph: mnt ? 'boş: Birleştirme (şekil)' : 'ör. Braket yapıştırma', list: 'ek-oneri' },
+          { key: 'gecikme', label: mnt ? 'Bileşenler hazır olduktan sonra (iş günü)' : 'Dökümden sonra (iş günü)', type: 'number', w: '120px' },
+          { key: 'personelId', label: 'Varsayılan personel', type: 'select', options: () => [{ v: '', t: '— atanmadı —' }, ...S.params.personel.map(x => ({ v: x.id, t: x.ad }))] },
+          { key: 'sureAdet', label: 'Süre (saat/adet)', type: 'number', w: '90px' },
+          { key: 'not', label: 'Not' }
+        ]
+      });
+      drawEkCheck();
+    }
+    drawEk();
 
     function drawStack() { $('#stack').innerHTML = stackSvg(p); }
     function drawPlan() {
@@ -182,7 +225,7 @@
       const rows = Object.entries(pl.usage).map(([mid, q]) => { const m = mat(mid); return `<tr><td><i class="dot" style="background:${TUR_RENK[m?.tur] || '#999'}"></i>${esc(m?.ad || '(silinmiş)')}</td><td>${esc(m?.tur || '')}</td><td class="r">${fmt(q, 3)} ${esc(m?.birim || '')}</td><td class="r">${money(q * matPrice(mid))}</td></tr>`; }).join('');
       const lab = num(p.sure) * defaultRate();
       $('#plan').innerHTML = `<div class="tbl-wrap"><table class="grid"><thead><tr><th>Malzeme</th><th>Tür</th><th class="r">Miktar</th><th class="r">Maliyet</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="4" class="empty">Alan, katman ve reçine bilgisi girin</td></tr>'}</tbody>
+        <tbody>${rows || `<tr><td colspan="4" class="empty">${isAssembly(p) ? 'Montaj sarfı (cıvata, yapıştırıcı vb.) girilmemiş. Bileşenlerin hammaddesi kendi üretim kayıtlarında hesaplanır.' : 'Alan, katman ve reçine bilgisi girin'}</td></tr>`}</tbody>
         <tfoot><tr><td colspan="3">Hammadde maliyeti</td><td class="r">${money(pl.cost)}</td></tr>
         ${lab ? `<tr><td colspan="3">İşçilik (${fmt(p.sure)} sa × varsayılan ücret)</td><td class="r">${money(lab)}</td></tr><tr><td colspan="3"><b>Tahmini birim maliyet</b></td><td class="r"><b>${money(pl.cost + lab)}</b></td></tr>` : ''}</tfoot></table></div>
         <p class="hint">Fire payı %${fmt(pl.fire * 100)} dahildir. Üretim kaydında “Plana göre doldur” bu miktarları adetle çarparak getirir.</p>`;
@@ -218,6 +261,13 @@
       const ps = S.prods.filter(x => x.parcaId === p.id);
       const adet = ps.reduce((s, x) => s + num(x.adet), 0), fire = ps.reduce((s, x) => s + num(x.fireAdet), 0);
       const son = ps.map(x => x.tarih).sort().pop();
+      if (isAssembly(p)) {
+        const sch = prodSchedule(p.id), nx = sch.find(x => x.bit >= today());
+        $('#iliski').innerHTML = `<div class="stat-row"><div class="stat"><b>${fmt(adet, 0)}</b><span>Sağlam montaj</span></div><div class="stat"><b>${fmt(fire, 0)}</b><span>Fire</span></div><div class="stat"><b>${ps.length}</b><span>Üretim kaydı</span></div><div class="stat"><b>${son ? trDate(son) : '—'}</b><span>Son üretim</span></div></div>
+          <h3>Bileşenler</h3>${partComps(p).length ? `<ul class="links">${partComps(p).map(b => { const c = part(b.parcaId); return `<li><a href="#parca/${c.id}">${esc(partLabel(c))}</a> × ${fmt(compQty(b), 0)} ${S.molds.filter(m => m.parcaId === c.id).map(m => `<span class="muted">· ${esc(m.kod || m.ad)}</span>`).join(' ')}</li>`; }).join('')}</ul>` : '<p class="muted">Henüz bileşen eklenmedi.</p>'}
+          ${nx ? `<p>Planlı montaj: <b>${trDate(nx.bas)} – ${trDate(sch[sch.length - 1].bit)}</b></p>` : ''}`;
+        return;
+      }
       $('#iliski').innerHTML = `<div class="stat-row"><div class="stat"><b>${fmt(adet, 0)}</b><span>Sağlam adet</span></div><div class="stat"><b>${fmt(fire, 0)}</b><span>Fire adet</span></div><div class="stat"><b>${ps.length}</b><span>Üretim kaydı</span></div><div class="stat"><b>${son ? trDate(son) : '—'}</b><span>Son üretim</span></div></div>
       <h3>Kalıplar</h3>${ms.length ? `<ul class="links">${ms.map(m => `<li><a href="#kalip/${m.id}">${esc(moldLabel(m))}</a> <span class="badge">${esc(m.durum || '')}</span> <span class="muted">${fmt(moldUse(m.id), 0)} kullanım</span>${(m.plan || []).length ? ' ' + qcBadge(m) : ''}</li>`).join('')}</ul>${(() => { const u = partSample(p.id), sch = prodSchedule(p.id), nx = sch.find(x => x.bit >= today());
           return (u ? `<p>Numune parça: <b>${trDate(u.bas)}</b>${stepDone(u) ? ' <span class="pos">✓</span>' : ''}</p>` : '') + (nx ? `<p>Planlı üretim: <b>${trDate(nx.bas)} – ${trDate(sch[sch.length - 1].bit)}</b> <span class="muted">(${fmt(sch.filter(x => x.bit >= today()).reduce((t, x) => t + x.qty, 0), 0)} adet)</span></p>` : ''); })()}` : '<p class="muted">Bu parçaya bağlı kalıp yok.</p>'}
@@ -279,7 +329,7 @@
 
     if (p.stpAd) DB.get('files', p.id).then(f => { if (f && !disposed) showModel(f.data); else if (!f) msg('STP dosyası bulunamadı, yeniden yükleyin.', true); });
 
-    return () => { disposed = true; viewer?.dispose(); };
+    return () => { disposed = true; viewer?.dispose(); el.classList.remove('is-montaj', 'is-tekil'); };
   };
 
   function metricsHtml(m, ad) {

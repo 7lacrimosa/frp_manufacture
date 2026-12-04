@@ -360,3 +360,8 @@ a.g-bar:hover { filter: brightness(1.08); box-shadow: 0 2px 6px rgba(0,0,0,.2); 
   .layout-2 { grid-template-columns: 1fr 1fr; }
   a { color: inherit; }
 }
+
+/* montaj parçası */
+.is-montaj .only-tekil, .is-tekil .only-montaj { display: none !important; }
+.badge.mnt-b { background: #e0f2f1; color: #00695c; }
+.mnt-child { color: #00695c; font-size: 12px; }
