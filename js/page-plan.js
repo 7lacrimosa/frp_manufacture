@@ -51,7 +51,7 @@ function ganttHtml(rows, start, days, { legend } = {}) {
     return `<div class="g-row ${r.cls || ''}" style="height:${h}px"><div class="g-lab" style="width:${LAB}px">${r.label}</div><div class="g-tl" style="width:${W}px;background-size:${cw}px 100%">${own}${bars}</div></div>`;
   }).join('');
 
-  const lg = legend || [...PLAN_TURLERI.map(t => ({ c: t.c, t: t.t })), ...(S.params.uretimIsleri || []).map(is => ({ c: isColor(is), t: is.ad })), { c: EK_RENK, t: 'Parçaya özel ek adım' }];
+  const lg = legend || [...PLAN_TURLERI.map(t => ({ c: t.c, t: t.t })), ...(S.params.uretimIsleri || []).map(is => ({ c: isColor(is), t: is.ad })), { c: EK_RENK, t: 'Parçaya özel ek adım' }, { c: BIRLESIM_RENK, t: 'Montaj / birleştirme' }];
   return `<div class="gantt-wrap"><div class="gantt" style="width:${LAB + W}px">
     <div class="g-head"><div class="g-lab" style="width:${LAB}px"></div><div class="g-tl" style="width:${W}px"><div class="g-mons">${months}</div><div class="g-days">${dayHead}</div></div></div>
     <div class="g-body"><div class="g-bg" style="left:${LAB}px;width:${W}px">${offBg}${todayLine}</div>${body || `<div class="empty">Bu aralıkta planlanmış iş yok</div>`}</div>
@@ -64,7 +64,7 @@ function prodTaskBars(p, sch, { withPart = false } = {}) {
   const out = [];
   sch.forEach(x => x.tasks.forEach(t => dayRuns(t.days).forEach(run => {
     const s = { tur: 'is', bas: run[0], bit: run[run.length - 1], durum: run[run.length - 1] < today() ? 'Tamamlandı' : 'Planlandı' };
-    const tip = `${partLabel(p)} · ${t.is.ad || 'Ek adım'}${t.is.bilesenId ? `\nBirleştirilen: ${partLabel(part(t.is.bilesenId))} × ${fmt(num(t.is.bilesenAdet) || 1, 0)}` : ''}\n${trDate(s.bas)}${s.bit !== s.bas ? ' – ' + trDate(s.bit) : ''} (${run.length} gün)\nPersonel: ${personName(t.personelId)}\nKayıt: ${trDate(x.r.tarih)} · ${fmt(x.qty, 0)} adet${x.r.lot ? ' · Lot ' + x.r.lot : ''}${num(t.is.gecikme) ? `\nDökümden ${fmt(t.is.gecikme, 0)} iş günü sonra` : ''}`;
+    const tip = `${partLabel(p)} · ${t.is.ad || 'Ek adım'}${t.is.detay ? `\n${t.is.detay}` : ''}\n${trDate(s.bas)}${s.bit !== s.bas ? ' – ' + trDate(s.bit) : ''} (${run.length} gün)\nPersonel: ${personName(t.personelId)}\nKayıt: ${trDate(x.r.tarih)} · ${fmt(x.qty, 0)} adet${x.r.lot ? ' · Lot ' + x.r.lot : ''}${num(t.is.gecikme) ? `\n${x.montaj ? 'Bileşenler hazır olduktan' : 'Dökümden'} ${fmt(t.is.gecikme, 0)} iş günü sonra` : ''}`;
     out.push({ s, t, x, m: mold(x.r.kalipId) || {}, link: '#uretim', icon: '', color: isColor(t.is), tip, label: withPart ? `${p.kod || p.ad} · ${t.is.ad || 'Ek adım'}` : personName(t.personelId) });
   })));
   return out;
@@ -76,6 +76,19 @@ function prodRows(p, { onlyOpen = false } = {}) {
   if (!sch.length) return [];
   const cap = partDailyCap(p), tot = sch.reduce((t, x) => t + num(x.r.adet), 0), maxM = Math.max(...sch.map(x => x.molds));
   const keep = b => !onlyOpen || !stepDone(b.s);
+  if (isAssembly(p)) {
+    const head = {
+      cls: 'g-prod', minH: 44,
+      label: `<a href="#parca/${p.id}">🔩 <b>${esc(p.kod || '—')}</b> ${esc(p.ad || '')}</a><div class="g-sub">Montaj · ${fmt(tot, 0)} adet · ${esc(partComps(p).map(b => (part(b.parcaId).kod || '') + (compQty(b) > 1 ? '×' + compQty(b) : '')).join(' + '))}</div>`,
+      bars: sch.map(x => ({ s: { tur: 'kayit', bas: x.bas, bit: x.bit, durum: x.bit < today() ? 'Tamamlandı' : 'Planlandı' }, m: {}, link: '#uretim', icon: '▶ ', color: BIRLESIM_RENK, label: `${fmt(x.qty, 0)} montaj`, tip: `${partLabel(p)} · montaj\nKayıt: ${trDate(x.r.tarih)} · ${fmt(x.r.adet, 0)} adet\nMontaj: ${trDate(x.bas)} – ${trDate(x.bit)}${x.eksik ? `\n⚠ ${fmt(x.eksik, 0)} montaj için bileşen kaydı yetersiz` : ''}` })).filter(keep)
+    };
+    const all = prodTaskBars(p, sch);
+    const rows = taskDefs(p).map(is => {
+      const bars = all.filter(b => b.t.is.id === is.id).filter(keep);
+      return bars.length ? { cls: 'g-seg g-ptask', label: `<span class="g-dot" style="background:${isColor(is)}"></span>${esc(is.ad)}${is.birlesim ? ` <span class="muted">${esc(sekilTxt(is.sekil))}</span>` : ''}`, bars } : null;
+    }).filter(Boolean);
+    return head.bars.length || rows.length ? [head, ...rows] : [];
+  }
   const head = {
     cls: 'g-prod', minH: 44,
     label: `<a href="#parca/${p.id}">🧩 <b>${esc(p.kod || '—')}</b> ${esc(p.ad || '')}</a><div class="g-sub">Üretim · ${fmt(tot, 0)} adet · kalıp başına ${fmt(cap, 2)}/gün${maxM > 1 ? ` · ${maxM} kalıpa kadar` : ''}</div>`,
@@ -84,7 +97,7 @@ function prodRows(p, { onlyOpen = false } = {}) {
   const all = prodTaskBars(p, sch);
   const rows = taskDefs(p).map(is => {
     const bars = all.filter(b => b.t.is.id === is.id).filter(keep);
-    return bars.length ? { cls: 'g-seg g-ptask', label: `<span class="g-dot" style="background:${isColor(is)}"></span>${esc(is.ad || 'Ek adım')}${is.bilesenId ? ` <span class="muted">+ ${esc(part(is.bilesenId)?.kod || '')}</span>` : ''}`, bars } : null;
+    return bars.length ? { cls: 'g-seg g-ptask', label: `<span class="g-dot" style="background:${isColor(is)}"></span>${esc(is.ad || 'Ek adım')}`, bars } : null;
   }).filter(Boolean);
   return head.bars.length || rows.length ? [head, ...rows] : [];
 }

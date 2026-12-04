@@ -327,9 +327,14 @@ async function loadDemo() {
   { let end = '';
     kC.plan.forEach(x => { if (stepDone(x) || x.durum === 'Devam ediyor') { end = stepEnd(x); return; } const g = dayDiff(x.bas, stepEnd(x)) + 1; x.bas = nextWorkday(addDays(end, 1), ''); x.bit = addWorkDays(x.bas, g, ''); end = x.bit; }); }
   // ek üretim adımları: kaputa braket yapıştırma, kabin tavanına iki sandviç panelin birleştirilmesi
-  pA.ekIsler = [{ id: uid(), ad: 'Braket yapıştırma', gecikme: 2, personelId: pr[2].id, sureAdet: 0.5, bilesenId: '', bilesenAdet: '', renk: EK_RENK, not: '4 adet çelik braket, MMA yapıştırıcı' }];
-  pC.ekIsler = [{ id: uid(), ad: 'Parça birleştirme / montaj', gecikme: 2, personelId: pr[1].id, sureAdet: 1.5, bilesenId: pB.id, bilesenAdet: 2, renk: '#3f51b5', not: 'İç yüzeye 2 sandviç panel' }];
-  await savePart(pA); await savePart(pC);
+  pA.ekIsler = [{ id: uid(), tur: 'diger', ad: 'Braket yapıştırma', gecikme: 2, personelId: pr[2].id, sureAdet: 0.5, renk: EK_RENK, not: '4 adet çelik braket, MMA yapıştırıcı' }];
+  await savePart(pA);
+  // montaj parçası: kabin tavanı + 2 sandviç panel
+  const pM = { id: uid(), projeId: prA.id, kod: 'KM-110', ad: 'Kabin tavanı montajı', montaj: true, bilesenler: [{ id: uid(), parcaId: pC.id, adet: 1 }, { id: uid(), parcaId: pB.id, adet: 2 }], katmanlar: [], sarf: [], not: 'Tavanın iç yüzeyine 2 sandviç panel', olusturma: today(),
+    ekIsler: [{ id: uid(), tur: 'birlesim', sekil: 'yapistirma', ad: '', bilesenId: pB.id, gecikme: 0, personelId: pr[1].id, sureAdet: 1.5, renk: BIRLESIM_RENK, not: 'MMA yapıştırıcı, 24 saat kür' },
+      { id: uid(), tur: 'birlesim', sekil: 'civata', ad: 'Bağlantı braketlerinin cıvatalanması', bilesenId: '', gecikme: 1, personelId: pr[2].id, sureAdet: 0.5, renk: '#26a69a', not: 'M8 cıvata, 6 adet' },
+      { id: uid(), tur: 'diger', ad: 'Son kontrol ve paketleme', gecikme: 1, personelId: pr[2].id, sureAdet: 0.25, renk: EK_RENK, not: '' }] };
+  S.parts.push(pM); await savePart(pM);
   for (const m of [kA, kB, kC]) { migrateMold(m); S.molds.push(m); await saveMold(m); }
   // standart üretim işlerinin varsayılan personeli ve örnek takvim istisnaları
   const ui = k => P.uretimIsleri.find(x => x.k === k);
@@ -343,6 +348,9 @@ async function loadDemo() {
   await saveParams();
   { const rec = { id: uid(), tarih: d(-12), projeId: prA.id, parcaId: pC.id, kalipId: kC.id, adet: 10, fireAdet: 0, personelId: pr[0].id, sure: 50, lot: '', fireNedeni: '', not: 'Planlanan ilk parti', kullanim: [], isler: P.uretimIsleri.map(x => ({ isId: x.id, personelId: x.personelId })) };
     S.prods.push(rec); await saveProd(rec); }
+  { const rec = { id: uid(), tarih: d(2), projeId: prA.id, parcaId: pM.id, kalipId: '', adet: 6, fireAdet: 0, personelId: '', sure: planHours(pM, 6), lot: 'M-01', fireNedeni: '', not: 'Montajlı sevkiyat', kullanim: planUsage(pM, 6) };
+    S.prods.push(rec); await saveProd(rec);
+    for (const c of assemblyChildren(rec).save) { S.prods.push(c); await saveProd(c); } }
   for (let i = 45; i >= 0; i -= 3) {
     for (const [p, k, op] of [[pA, kA, pr[0]], [pB, kB, pr[1]]]) {
       if (p === pB && i % 2) continue;
