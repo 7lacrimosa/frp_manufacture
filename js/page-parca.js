@@ -51,6 +51,8 @@
           <label class="only-tekil">Laminasyon alanı (m²)<input type="number" step="any" data-f="alan" id="alan-in"><small id="alan-not"></small></label>
           <label class="only-tekil">Fire oranı (%)<input type="number" step="any" data-f="fire" placeholder="varsayılan: ${fmt(P.genel.fireOrani)}"></label>
           <label class="only-tekil">Laminasyon süresi (saat/adet)<input type="number" step="any" data-f="sure"></label>
+          <label class="only-tekil">Döküm süresi (saat/adet)<input type="number" step="any" min="0" data-f="dokumSaat" id="dokum-in"><small>Üretim planında dökümün kaç saat süreceği (operatör bu sürede başka iş yapmaz)</small></label>
+          <label class="only-tekil">Kür / kalıpta bekleme (saat)<input type="number" step="any" min="0" data-f="kurSaat" placeholder="boş: ertesi iş günü"><small>Dökümden sonra kalıptan çıkarma, trimleme ve kalıbın tekrar kullanımı için bekleme</small></label>
           <label class="only-tekil">Kalıp başına günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukAdet" placeholder="varsayılan: ${fmt(partDailyCap({}), 2)}"><small>Birden çok kalıpla üretimde kalıp sayısıyla çarpılır</small></label>
           <label class="only-tekil">Ağırlık hedefi (kg)<input type="number" step="any" data-f="hedefKg"></label>
         </div>
@@ -102,6 +104,7 @@
 
     <section class="card">
       <div class="card-head"><h2 id="ek-baslik">Ek üretim adımları</h2><span class="hint" id="ek-hint"></span></div>
+      <div id="is-sure" class="only-tekil"></div>
       <div id="ed-ek"></div>
       <datalist id="ek-oneri">${EK_IS_ONERI.map(x => `<option>${esc(x)}</option>`).join('')}</datalist>
       <div id="ek-kontrol"></div>
@@ -128,6 +131,7 @@
     const setKind = () => { el.classList.toggle('is-montaj', isAssembly(p)); el.classList.toggle('is-tekil', !isAssembly(p)); };
     bindForm(el, p, k => {
       if (k === 'projeId') projLink();
+      if (k === 'sure' || k === 'dokumSaat') drawSure();
       if (k === 'montaj') {
         p.montaj = !!p.montaj; p.bilesenler ||= [];
         // tekil parçada birleştirme adımı olmaz
@@ -192,6 +196,18 @@
         </tbody></table><p class="hint">Gereken = montaj kayıtlarındaki adet (sağlam + fire) × montaj başına adet. Üretilen / planlanan = bileşenin tüm üretim kayıtlarındaki sağlam adet.</p>` : '')
         + (used.length ? `<p class="hint">Bu parça şu montajlarda kullanılıyor: ${used.map(a => `<a href="#parca/${a.id}">${esc(partLabel(a))}</a>`).join(', ')}</p>` : '');
     };
+    /** Standart işlerin bu parçadaki süreleri (saat/adet) */
+    const drawSure = () => {
+      p.isSure ||= {};
+      const L = (S.params.uretimIsleri || []);
+      $('#dokum-in').placeholder = num(p.sure) ? `boş: laminasyon süresi (${fmt(p.sure, 2)})` : 'ör. 3';
+      $('#is-sure').innerHTML = `<h3 style="margin-top:0">Standart iş süreleri (saat/adet)</h3><div class="form-grid g4">${L.map(is => is.k === 'dokum'
+        ? `<label>${esc(is.ad)}<input type="number" disabled value="${fmt(taskHours(is, p), 2)}"><small>yukarıdaki döküm süresi</small></label>`
+        : `<label>${esc(is.ad)}<input type="number" step="any" min="0" data-is="${is.id}" value="${esc(p.isSure[is.id] ?? '')}" placeholder="varsayılan: ${fmt(num(is.saat) || 0.5, 2)}"></label>`).join('')}</div>
+        <p class="hint">Üretim planı bu süreleri adet ile çarpar; işler sırayla ve atanan kişinin mesaisine göre yerleşir. Boş bırakılanlar Parametreler → İşlem listeleri'ndeki varsayılanı kullanır.</p><h3>Parçaya özel ek adımlar</h3>`;
+    };
+    $('#is-sure').onchange = e => { const k = e.target.dataset.is; if (!k) return; if (e.target.value === '') delete p.isSure[k]; else p.isSure[k] = num(e.target.value); save(); };
+    drawSure();
     function drawEk() {
       const mnt = isAssembly(p);
       $('#ek-baslik').textContent = mnt ? 'Montaj adımları' : 'Ek üretim adımları';
@@ -202,16 +218,16 @@
       const isB = r => r.tur === 'birlesim';
       rowEditor($('#ed-ek'), {
         rows: p.ekIsler, addLabel: mnt ? 'Montaj adımı ekle' : 'Adım ekle', reorder: true, onChange: () => { save(); drawEkCheck(); refresh(); },
-        newRow: () => mnt ? { id: uid(), tur: 'birlesim', sekil: 'civata', ad: '', bilesenId: '', gecikme: 0, personelId: '', sureAdet: '', renk: BIRLESIM_RENK, not: '' } : { id: uid(), tur: 'diger', ad: '', gecikme: trimG + 1, personelId: '', sureAdet: '', renk: EK_RENK, not: '' },
+        newRow: () => mnt ? { id: uid(), tur: 'birlesim', sekil: 'civata', ad: '', bilesenId: '', gecikme: 0, personelId: '', sureAdet: '', renk: BIRLESIM_RENK, not: '' } : { id: uid(), tur: 'diger', ad: '', gecikme: 0, personelId: '', sureAdet: '', renk: EK_RENK, not: '' },
         fields: [
           { key: 'renk', label: 'Renk', type: 'color', w: '50px' },
           ...(mnt ? [{ key: 'tur', label: 'Tür', type: 'select', rerender: true, w: '130px', options: [{ v: 'birlesim', t: 'Birleştirme' }, { v: 'diger', t: 'Diğer iş' }], onSet: r => { r.renk = isB(r) ? BIRLESIM_RENK : EK_RENK; if (isB(r) && !r.sekil) r.sekil = 'civata'; } },
             { key: 'sekil', label: 'Birleştirme şekli', type: 'select', w: '130px', hide: r => !isB(r), options: BIRLESIM_SEKILLERI },
             { key: 'bilesenId', label: 'Birleştirilen', type: 'select', hide: r => !isB(r), options: compSel }] : []),
           { key: 'ad', label: 'Adım adı', ph: mnt ? 'boş: Birleştirme (şekil)' : 'ör. Braket yapıştırma', list: 'ek-oneri' },
-          { key: 'gecikme', label: mnt ? 'Bileşenler hazır olduktan sonra (iş günü)' : 'Dökümden sonra (iş günü)', type: 'number', w: '120px' },
+          { key: 'gecikme', label: mnt ? 'Bileşenler hazır olduktan en az (iş günü)' : 'Dökümden en az (iş günü)', type: 'number', w: '120px' },
           { key: 'personelId', label: 'Varsayılan personel', type: 'select', options: () => [{ v: '', t: '— atanmadı —' }, ...S.params.personel.map(x => ({ v: x.id, t: x.ad }))] },
-          { key: 'sureAdet', label: 'Süre (saat/adet)', type: 'number', w: '90px' },
+          { key: 'sureAdet', label: 'Süre (saat/adet)', type: 'number', w: '90px', ph: '0,5' },
           { key: 'not', label: 'Not' }
         ]
       });

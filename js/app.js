@@ -12,6 +12,7 @@ function route() {
   main.innerHTML = '';
   main.scrollTop = 0; window.scrollTo(0, 0);
   const r = fn(main, id ? decodeURIComponent(id) : undefined);
+  if (name !== 'stok') setTimeout(refreshAlerts, 0);
   if (typeof r === 'function') pageCleanup = r;
   $('#firma-adi').textContent = S.params.genel.firma || '';
 }
@@ -45,4 +46,10 @@ function pageHead(title, sub = '', actions = '') {
   };
   syncCurSwitch();
   route();
+  refreshAlerts();
+  // açılışta tedarik bildirimi
+  try {
+    const bad = stockAlerts().filter(a => a.lvl === 'bad');
+    if (bad.length) toast(`🔔 ${bad.length} malzeme için ek tedarik gerekli: ${bad.slice(0, 3).map(a => a.m.ad).join(', ')}${bad.length > 3 ? '…' : ''} — Malzeme ve Stok sayfasına bakın`, 'warn', 8000);
+  } catch (e) { console.error(e); }
 })();
