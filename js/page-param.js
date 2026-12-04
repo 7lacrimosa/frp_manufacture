@@ -68,7 +68,7 @@
       <div><h2>Üretim yöntemleri</h2><p class="hint">Reçine/elyaf oranı girilen yöntemlerde (infüzyon, RTM…) bu oran tüm elyaflara uygulanır; boş bırakılırsa (el yatırması) her elyafın kendi oranı kullanılır.</p><div id="ed-yon"></div></div>
     </div>
     <h2 style="margin-top:22px">Üretim kayıtlarındaki standart işler</h2>
-    <p class="hint">Her üretim kaydına bu işler eklenir ve Üretim Planı'nda personele göre paralel gösterilir. <b>Gecikme</b>: işin dökümden kaç iş günü sonra yapıldığı (0 = döküm günü, trimleme için genelde 1). <b>Varsayılan personel</b> yeni kayıtlarda otomatik seçilir. “Parça dökümü” işinin personeli kaydın operatörüdür.</p>
+    <p class="hint">Her üretim kaydına bu işler eklenir ve Üretim Planı'nda personele göre paralel gösterilir. İşler her döküm partisinde bu sırayla yapılır (önceki iş bitmeden sonraki başlamaz). <b>Süre</b>: adet başına saat (parça kartında parçaya özel değiştirilebilir; döküm süresi parça kartından gelir). Dökümden sonraki işler kür bitince başlar. <b>Gecikme</b>: dökümden en az kaç iş günü sonra yapılacağı (0 = beklemeden). <b>Varsayılan personel</b> yeni kayıtlarda otomatik seçilir. “Parça dökümü” işinin personeli kaydın operatörüdür.</p>
     <div id="ed-uis"></div>
   </section>
 
@@ -163,13 +163,14 @@
   P.uretimIsleri ||= URETIM_IS_VARSAYILAN();
   eds.push(rowEditor($('#ed-uis'), {
     rows: P.uretimIsleri, onChange: save, addLabel: 'İş ekle', reorder: true,
-    newRow: () => ({ id: uid(), ad: '', gecikme: 0, personelId: '', renk: '#607d8b' }),
+    newRow: () => ({ id: uid(), ad: '', gecikme: 0, saat: 0.5, personelId: '', renk: '#607d8b' }),
     fields: [
       { key: 'renk', label: 'Renk', type: 'color', w: '50px' },
       { key: 'ad', label: 'İş', ph: 'ör. Parça astarlama' },
-      { key: 'gecikme', label: 'Gecikme (iş günü)', type: 'number', w: '130px' },
+      { key: 'saat', label: 'Süre (saat/adet)', type: 'number', w: '110px', hide: r => r.k === 'dokum' },
+      { key: 'gecikme', label: 'Gecikme (iş günü)', type: 'number', w: '120px' },
       { key: 'personelId', label: 'Varsayılan personel', type: 'select', options: () => [{ v: '', t: '— atanmadı —' }, ...P.personel.map(x => ({ v: x.id, t: x.ad }))] },
-      { key: 'k', label: '', type: 'calc', calc: r => r.k === 'dokum' ? '<span class="badge">operatör = kayıttaki operatör</span>' : '' }
+      { key: 'k', label: '', type: 'calc', calc: r => r.k === 'dokum' ? '<span class="badge">operatör = kayıttaki operatör · süre = parçanın döküm süresi</span>' : '' }
     ]
   }));
   rowEditor($('#ed-yon'), {
@@ -179,7 +180,7 @@
 
   // yedek
   $('#b-yedek').onclick = async () => {
-    const data = { app: 'frp-takip', surum: 2, tarih: new Date().toISOString(), params: S.params, projects: S.projects, parts: S.parts, molds: S.molds, prods: S.prods, files: [] };
+    const data = { app: 'frp-takip', surum: 2, tarih: new Date().toISOString(), params: S.params, projects: S.projects, parts: S.parts, molds: S.molds, prods: S.prods, stock: S.stock || [], files: [] };
     if ($('#c-stp').checked) {
       const files = await DB.getAll('files');
       data.files = files.map(f => ({ ...f, data: abToB64(f.data) }));
@@ -199,6 +200,7 @@
       for (const p of data.parts || []) await DB.put('parts', p);
       for (const m of data.molds || []) await DB.put('molds', m);
       for (const p of data.prods || []) await DB.put('productions', p);
+      for (const x of data.stock || []) await DB.put('stock', x);
       for (const f of data.files || []) await DB.put('files', { ...f, data: b64ToAb(f.data) });
       await loadState(); toast('Yedek geri yüklendi', 'ok'); route();
     } catch (err) { toast('Geri yükleme başarısız: ' + err.message, 'err'); }
@@ -328,7 +330,8 @@ async function loadDemo() {
     kC.plan.forEach(x => { if (stepDone(x) || x.durum === 'Devam ediyor') { end = stepEnd(x); return; } const g = dayDiff(x.bas, stepEnd(x)) + 1; x.bas = nextWorkday(addDays(end, 1), ''); x.bit = addWorkDays(x.bas, g, ''); end = x.bit; }); }
   // ek üretim adımları: kaputa braket yapıştırma, kabin tavanına iki sandviç panelin birleştirilmesi
   pA.ekIsler = [{ id: uid(), tur: 'diger', ad: 'Braket yapıştırma', gecikme: 2, personelId: pr[2].id, sureAdet: 0.5, renk: EK_RENK, not: '4 adet çelik braket, MMA yapıştırıcı' }];
-  await savePart(pA);
+  pA.dokumSaat = 2; pB.dokumSaat = 2.5; pB.kurSaat = 16; pC.dokumSaat = 4;
+  await savePart(pA); await savePart(pB); await savePart(pC);
   // montaj parçası: kabin tavanı + 2 sandviç panel
   const pM = { id: uid(), projeId: prA.id, kod: 'KM-110', ad: 'Kabin tavanı montajı', montaj: true, bilesenler: [{ id: uid(), parcaId: pC.id, adet: 1 }, { id: uid(), parcaId: pB.id, adet: 2 }], katmanlar: [], sarf: [], not: 'Tavanın iç yüzeyine 2 sandviç panel', olusturma: today(),
     ekIsler: [{ id: uid(), tur: 'birlesim', sekil: 'yapistirma', ad: '', bilesenId: pB.id, gecikme: 0, personelId: pr[1].id, sureAdet: 1.5, renk: BIRLESIM_RENK, not: 'MMA yapıştırıcı, 24 saat kür' },
@@ -351,6 +354,10 @@ async function loadDemo() {
   { const rec = { id: uid(), tarih: d(2), projeId: prA.id, parcaId: pM.id, kalipId: '', adet: 6, fireAdet: 0, personelId: '', sure: planHours(pM, 6), lot: 'M-01', fireNedeni: '', not: 'Montajlı sevkiyat', kullanim: planUsage(pM, 6) };
     S.prods.push(rec); await saveProd(rec);
     for (const c of assemblyChildren(rec).save) { S.prods.push(c); await saveProd(c); } }
+  // iki FRP kalıpla paralel üretim: KL-101 #1 Ahmet, KL-101 #2 ikinci operatör döker (günde 2 adet)
+  { const ks = P.uretimIsleri.map(x => ({ isId: x.id, personelId: x.k === 'dokum' ? pr[0].id : x.personelId || '', ...(x.k === 'dokum' ? { kisiler: ['', pr[1].id] } : x.k === 'trim' ? { kisiler: ['', pr[2].id] } : {}) }));
+    const rec = { id: uid(), tarih: d(-21), projeId: pA.projeId, parcaId: pA.id, kalipId: kA.id, kaliplar: [kA.id + '#0', kA.id + '#1'], kalipSayisi: 2, adet: 6, fireAdet: 0, personelId: pr[0].id, sure: +(num(pA.sure) * 6).toFixed(1), lot: 'K-2K', fireNedeni: '', not: 'İki kalıpla paralel döküm, iki operatör', kullanim: [], isler: [...ks, ...(pA.ekIsler || []).map(e => ({ isId: e.id, personelId: e.personelId }))] };
+    S.prods.push(rec); await saveProd(rec); }
   for (let i = 45; i >= 0; i -= 3) {
     for (const [p, k, op] of [[pA, kA, pr[0]], [pB, kB, pr[1]]]) {
       if (p === pB && i % 2) continue;
@@ -361,4 +368,23 @@ async function loadDemo() {
       S.prods.push(rec); await saveProd(rec);
     }
   }
+  // örnek stok: 7 gün önce sayım, girişler ve bekleyen sipariş (bazı malzemelerde tedarik gerekecek)
+  invalidatePlan();
+  const sd = d(7), ev = consumptionEvents();
+  const used = id => ev.filter(x => x.malzemeId === id && x.d > sd && x.d <= today()).reduce((t, x) => t + x.q, 0);
+  const fut = id => ev.filter(x => x.malzemeId === id && x.d > today()).reduce((t, x) => t + x.q, 0);
+  const rule = { 'Polyester reçine': [0.55, 40, 7, 'Kimya A.Ş.'], 'Jelkot': [1.05, 30, 10, 'Kimya A.Ş.'], 'Vinilester reçine': [0.6, 0, 14, 'Kompozit Ltd.'], 'MEKP katalizör': [2, 2, 5, ''] };
+  for (const m of P.malzemeler) {
+    const f = fut(m.id), u = used(m.id);
+    if (!f && !u) continue;
+    const [k, kr, tg, td] = rule[m.ad] || [1.4, 0, 7, ''];
+    const rnd = v => m.birim === 'adet' ? Math.ceil(v) : Math.round(v * 10) / 10;
+    const mv = { id: uid(), tarih: sd, malzemeId: m.id, tur: 'sayim', miktar: rnd(f * k + u), not: 'Açılış sayımı' };
+    S.stock.push(mv); await saveStock(mv);
+    if (kr) m.kritikStok = kr; m.tedarikGun = tg; if (td) m.tedarikci = td;
+    if (m.ad === 'Vinilester reçine') { const o = { id: uid(), tarih: d(-5), malzemeId: m.id, tur: 'giris', miktar: rnd(f * 0.5), durum: 'bekleniyor', tedarikci: td, not: 'Sipariş no 2026-118' }; S.stock.push(o); await saveStock(o); }
+  }
+  const pvc = find('PVC köpük 10 mm');
+  if (pvc) { const g = { id: uid(), tarih: d(3), malzemeId: pvc.id, tur: 'giris', miktar: 20, durum: 'geldi', tedarikci: 'Core Market', not: 'İrsaliye 4471' }; S.stock.push(g); await saveStock(g); }
+  await saveParams();
 }
