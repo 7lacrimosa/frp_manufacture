@@ -74,12 +74,12 @@ function prodTaskBars(p, sch, { withPart = false } = {}) {
 function prodRows(p, { onlyOpen = false } = {}) {
   const sch = prodSchedule(p.id);
   if (!sch.length) return [];
-  const cap = partDailyCap(p), tot = sch.reduce((t, x) => t + num(x.r.adet), 0);
+  const cap = partDailyCap(p), tot = sch.reduce((t, x) => t + num(x.r.adet), 0), maxM = Math.max(...sch.map(x => x.molds));
   const keep = b => !onlyOpen || !stepDone(b.s);
   const head = {
     cls: 'g-prod', minH: 44,
-    label: `<a href="#parca/${p.id}">🧩 <b>${esc(p.kod || '—')}</b> ${esc(p.ad || '')}</a><div class="g-sub">Üretim · ${fmt(tot, 0)} adet · ${fmt(cap, 2)} adet/gün</div>`,
-    bars: sch.map(x => ({ s: { tur: 'kayit', bas: x.bas, bit: x.bit, durum: x.bit < today() ? 'Tamamlandı' : 'Planlandı' }, m: mold(x.r.kalipId) || {}, link: '#uretim', icon: '▶ ', color: '#33475b', label: `${fmt(x.qty, 0)} adet`, tip: `${partLabel(p)}\nKayıt: ${trDate(x.r.tarih)} · ${fmt(x.r.adet, 0)} sağlam${num(x.r.fireAdet) ? ' + ' + fmt(x.r.fireAdet, 0) + ' fire' : ''}\nDöküm: ${trDate(x.bas)} – ${trDate(x.bit)} (${x.n} iş günü)` })).filter(keep)
+    label: `<a href="#parca/${p.id}">🧩 <b>${esc(p.kod || '—')}</b> ${esc(p.ad || '')}</a><div class="g-sub">Üretim · ${fmt(tot, 0)} adet · kalıp başına ${fmt(cap, 2)}/gün${maxM > 1 ? ` · ${maxM} kalıpa kadar` : ''}</div>`,
+    bars: sch.map(x => ({ s: { tur: 'kayit', bas: x.bas, bit: x.bit, durum: x.bit < today() ? 'Tamamlandı' : 'Planlandı' }, m: mold(x.r.kalipId) || {}, link: '#uretim', icon: '▶ ', color: '#33475b', label: `${fmt(x.qty, 0)} adet${x.molds > 1 ? ` · ${x.molds} kalıp` : ''}`, tip: `${partLabel(p)}\n${x.molds > 1 ? `${x.molds} kalıp × ${fmt(cap, 2)} = ${fmt(x.cap, 2)} adet/gün\n` : ''}Kayıt: ${trDate(x.r.tarih)} · ${fmt(x.r.adet, 0)} sağlam${num(x.r.fireAdet) ? ' + ' + fmt(x.r.fireAdet, 0) + ' fire' : ''}\nDöküm: ${trDate(x.bas)} – ${trDate(x.bit)} (${x.n} iş günü)` })).filter(keep)
   };
   const all = prodTaskBars(p, sch);
   const rows = (S.params.uretimIsleri || []).map(is => {
@@ -254,8 +254,9 @@ function planSection(el, m, onChange) {
       { k: 'numune', ad: 'Numune parça', tur: 'numune', gun: 1, on: true, asama: 'kalip' }
     ];
     const last = m.plan.filter(s => s.bas).reduce((x, s) => stepEnd(s) > x ? stepEnd(s) : x, '');
-    modal('Standart plan oluştur', `
-      <div class="form-grid g2"><label>Başlangıç tarihi<input type="date" id="t-bas" value="${nextWorkday(last ? addDays(last, 1) : today(), '')}"></label>
+    const copies = moldCopies(m);
+    modal('Standart plan oluştur', `${isModel ? `<p class="hint" style="margin-top:0">Modelden <b>${copies} FRP kalıp</b> alınacak${copies > 1 ? '; laminasyon ve polisaj her kalıp için ayrı adım olarak sırayla eklenir' : ''}. Adet, kalıp kartındaki “FRP kalıp adedi” alanından değiştirilir.</p>` : ''}
+      <div class="form-grid g2"><label>Başlangıç tarihi<input type="date" id="t-bas" value="${nextWorkday(last && addDays(last, 1) > today() ? addDays(last, 1) : today(), '')}"></label>
       ${segs().length > 1 ? `<label class="chk" style="align-self:end"><input type="checkbox" id="t-par" checked> Bölümler aynı anda işlensin (farklı tezgahlar)</label>` : ''}</div>
       <table class="grid" style="margin-top:12px"><thead><tr><th></th><th>Adım</th><th class="r" style="width:110px">Süre (iş günü)</th></tr></thead><tbody>
       ${steps.map((s, i) => `<tr><td style="width:30px"><input type="checkbox" data-i="${i}" ${s.on ? 'checked' : ''}></td><td><span class="g-dot" style="background:${planTur(s.tur).c}"></span>${esc(s.ad)}${s.not ? ` <span class="muted">(${esc(s.not)})</span>` : ''}</td><td><input type="number" min="1" step="1" data-g="${i}" value="${s.gun}" style="text-align:right"></td></tr>`).join('')}
@@ -272,9 +273,20 @@ function planSection(el, m, onChange) {
           bas = nextWorkday(bas, '');
           return { id: uid(), tur: s.tur, islemId: isl ? isl.id : '', ad: s.tur === 'el' && !isl ? s.ad : '', segmentId: '', asama: isModel ? asama : '', bas, bit: addWorkDays(bas, gun, ''), personelId: '', tezgahId: '', takim: '', sure: '', durum: 'Planlandı', sonuc: '', paralel: false, not: s.not || '', ...extra };
         };
+        const on = k => { const i = steps.findIndex(x => x.k === k); return i >= 0 && $(`[data-i="${i}"]`, b).checked; };
+        const gunOf = k => Math.max(1, Math.round(num($(`[data-g="${steps.findIndex(x => x.k === k)}"]`, b).value)) || 1);
         steps.forEach((s, i) => {
           if (!$(`[data-i="${i}"]`, b).checked) return;
           const gun = Math.max(1, Math.round(num($(`[data-g="${i}"]`, b).value)) || 1);
+          if (isModel && copies > 1 && s.k === 'polisaj') return; // her kalıp için laminasyonla birlikte eklendi
+          if (isModel && copies > 1 && s.k === 'lam') {
+            // aynı modelden sırayla birden çok FRP kalıp alınır: her kalıp için laminasyon (+ polisaj)
+            for (let c = 1; c <= copies; c++) {
+              const l = mk(s, d, gun, { ad: `FRP kalıp laminasyonu – K${c}` }); m.plan.push(l); d = addDays(l.bit, 1);
+              if (on('polisaj')) { const ps = steps.find(x => x.k === 'polisaj'); const p2 = mk(ps, d, gunOf('polisaj'), { ad: `Polisaj – K${c}` }); m.plan.push(p2); d = addDays(p2.bit, 1); }
+            }
+            return;
+          }
           if (s.k === 'cnc' && segs().length) {
             let end = null;
             segs().forEach((g, j) => {
@@ -349,7 +361,7 @@ function planSection(el, m, onChange) {
       const qcWait = molds().filter(m => (m.plan || []).some(s => s.tur === 'kk' && !stepDone(s))).length;
       const active = st.filter(x => x.s.durum === 'Devam ediyor').length;
       let planned = 0;
-      parts().forEach(p => prodSchedule(p.id).forEach(x => { planned += x.days.filter(d => d >= t && d <= mo).length * partDailyCap(p); }));
+      parts().forEach(p => prodSchedule(p.id).forEach(x => { const k = x.days.filter(d => d >= t && d <= mo).length; planned += k === x.days.length ? x.qty : Math.min(x.qty, k * x.cap); }));
       $('#kpi').innerHTML = `
         <div class="kpi ${late ? 'bad' : ''}"><span>Geciken kalıp işi</span><b>${late}</b><small>bitiş tarihi geçmiş</small></div>
         <div class="kpi"><span>Devam eden</span><b>${active}</b><small>kalıp iş adımı</small></div>

@@ -49,7 +49,7 @@
           <label>Laminasyon alanı (m²)<input type="number" step="any" data-f="alan" id="alan-in"><small id="alan-not"></small></label>
           <label>Fire oranı (%)<input type="number" step="any" data-f="fire" placeholder="varsayılan: ${fmt(P.genel.fireOrani)}"></label>
           <label>Laminasyon süresi (saat/adet)<input type="number" step="any" data-f="sure"></label>
-          <label>Günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukAdet" placeholder="varsayılan: ${fmt(partDailyCap({}), 2)}"><small>Üretim planında kayıt süresi buna göre hesaplanır</small></label>
+          <label>Kalıp başına günlük üretim (adet/gün)<input type="number" step="any" min="0" data-f="gunlukAdet" placeholder="varsayılan: ${fmt(partDailyCap({}), 2)}"><small>Birden çok kalıpla üretimde kalıp sayısıyla çarpılır</small></label>
           <label>Ağırlık hedefi (kg)<input type="number" step="any" data-f="hedefKg"></label>
         </div>
         <h3>Reçine sistemi ve jelkot</h3>

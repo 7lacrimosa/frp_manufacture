@@ -467,6 +467,14 @@ function segStatus(m, g) {
 
 /** Parçanın günlük üretim kapasitesi (adet/gün): parçaya özel değer → genel varsayılan → 1 */
 const partDailyCap = p => num(p?.gunlukAdet) || num(S.params.genel.gunlukUretim) || 1;
+/** Kalıp adedi: MDF model → FRP kalıp yönteminde modelden alınan FRP kalıp sayısı, diğerlerinde 1 */
+const moldCopies = m => m && m.tip === 'model-frp' ? Math.max(1, Math.round(num(m.kopyaAdedi)) || 1) : 1;
+/** Üretim kaydında aynı anda kullanılan kalıp sayısı (eski kayıtlarda 1) */
+const recMolds = r => Math.max(1, Math.round(num(r.kalipSayisi)) || 1);
+/** Kaydın günlük kapasitesi = kalıp başına günlük üretim × kullanılan kalıp sayısı */
+const recCap = r => partDailyCap(part(r.parcaId)) * recMolds(r);
+/** Kalıbın toplam ömrü (baskı): tek kalıp ömrü × kalıp adedi */
+const moldLife = m => num(m.omur) * moldCopies(m);
 /** Kaydın işleri: kayıtta tanımlıysa onlar, yoksa standart işlerin tamamı (varsayılan personelle) */
 function recTasks(r) {
   const L = S.params.uretimIsleri || [];
@@ -481,12 +489,11 @@ function recTasks(r) {
  * Diğer işler her döküm gününden "gecikme" kadar iş günü sonra, kendi personelinin çalıştığı ilk güne düşer.
  */
 function prodSchedule(partId) {
-  const p = part(partId), cap = partDailyCap(p);
   let next = '';
   return S.prods.filter(r => r.parcaId === partId && r.tarih && num(r.adet) + num(r.fireAdet) > 0)
     .sort((a, b) => a.tarih.localeCompare(b.tarih))
     .map(r => {
-      const qty = num(r.adet) + num(r.fireAdet), n = Math.max(1, Math.ceil(qty / cap));
+      const cap = recCap(r), qty = num(r.adet) + num(r.fireAdet), n = Math.max(1, Math.ceil(qty / cap));
       let x = nextWorkday(next && next > r.tarih ? next : r.tarih, r.personelId);
       const days = [];
       for (let i = 0; i < n; i++) { days.push(x); x = nextWorkday(addDays(x, 1), r.personelId); }
@@ -496,7 +503,7 @@ function prodSchedule(partId) {
         const td = [...new Set(days.map(d => g ? shiftWork(addDays(d, 1), g - 1, t.personelId) : nextWorkday(d, t.personelId)))].sort();
         return { ...t, days: td };
       });
-      return { r, qty, n, days, bas: days[0], bit: days[days.length - 1], tasks };
+      return { r, qty, n, cap, molds: recMolds(r), days, bas: days[0], bit: days[days.length - 1], tasks };
     });
 }
 /** Ardışık günleri parçalara ayırır: ['01','02','04'] → [['01','02'],['04']] */

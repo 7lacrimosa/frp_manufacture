@@ -76,14 +76,18 @@
       const p = part(r.parcaId);
       r.projeId = p?.projeId || '';
       const ms = S.molds.filter(m => m.parcaId === r.parcaId);
-      if (!ms.some(m => m.id === r.kalipId)) r.kalipId = ms[0]?.id || '';
+      if (!ms.some(m => m.id === r.kalipId)) { r.kalipId = ms[0]?.id || ''; r.kalipSayisi = moldCopies(mold(r.kalipId)); }
+      const copies = moldCopies(mold(r.kalipId));
+      if (recMolds(r) > copies) r.kalipSayisi = copies;
       $('#pk-info', body).innerHTML = p ? `<div><span>Proje</span><b>${r.projeId ? esc(projLabel(project(r.projeId))) : '—'}</b></div>
-        <div><span>Kalıp</span>${ms.length > 1 ? `<select id="k-sel">${opts(ms, r.kalipId, { label: moldLabel, empty: null })}</select>` : `<b>${ms.length ? esc(moldLabel(ms[0])) : '<span class="muted">parçaya bağlı kalıp yok</span>'}</b>`}</div>`
+        <div><span>Kalıp</span>${ms.length > 1 ? `<select id="k-sel">${opts(ms, r.kalipId, { label: moldLabel, empty: null })}</select>` : `<b>${ms.length ? esc(moldLabel(ms[0])) : '<span class="muted">parçaya bağlı kalıp yok</span>'}</b>`}</div>
+        ${copies > 1 ? `<div><span>Kullanılan</span><select id="ks-sel" style="width:auto">${Array.from({ length: copies }, (_, i) => `<option value="${i + 1}" ${recMolds(r) === i + 1 ? 'selected' : ''}>${i + 1} kalıp</option>`).join('')}</select><small class="muted">${copies} FRP kalıp var</small></div>` : ''}`
         : '<span class="muted">Parça seçildiğinde proje ve kalıp otomatik gelir.</span>';
-      const k = $('#k-sel', body); if (k) k.onchange = () => { r.kalipId = k.value; };
+      const k = $('#k-sel', body); if (k) k.onchange = () => { r.kalipId = k.value; r.kalipSayisi = moldCopies(mold(r.kalipId)); fillMolds(); drawTasks(); };
+      const ks = $('#ks-sel', body); if (ks) ks.onchange = () => { r.kalipSayisi = +ks.value; drawTasks(); };
     };
     const drawTasks = () => {
-      const p = part(r.parcaId), cap = partDailyCap(p), qty = num(r.adet) + num(r.fireAdet), n = Math.max(1, Math.ceil(qty / cap));
+      const p = part(r.parcaId), cap = recCap(r), qty = num(r.adet) + num(r.fireAdet), n = Math.max(1, Math.ceil(qty / cap));
       const dokumPid = tasks.find(t => t.is.k === 'dokum')?.personelId || '';
       let days = [];
       if (r.tarih && qty) { let x = nextWorkday(r.tarih, dokumPid); for (let i = 0; i < n; i++) { days.push(x); x = nextWorkday(addDays(x, 1), dokumPid); } }
@@ -95,7 +99,7 @@
           <td><select data-p="${i}" ${t.on ? '' : 'disabled'}>${opts(P.personel, t.personelId, { empty: '— atanmadı —' })}</select></td>
           <td>${td.length ? `${trDate(td[0])}${td.length > 1 ? ' – ' + trDate(td[td.length - 1]) : ''} <span class="muted">(${td.length} gün)</span>` : '<span class="muted">—</span>'}</td></tr>`; }).join('')}
         </tbody></table>
-        <p class="hint">${qty ? `${fmt(qty, 0)} adet ÷ ${fmt(cap, 2)} adet/gün = <b>${n} döküm günü</b>. ` : ''}Aynı parçanın önceki kaydı bitmeden bu kaydın dökümü başlamaz; plandaki kesin tarihler <a href="#plan">Üretim Planı</a>'nda görünür. Tatil ve izinler <a href="#takvim">Çalışma Takvimi</a>'nden ayarlanır.</p>`;
+        <p class="hint">${qty ? `${fmt(qty, 0)} adet ÷ ${recMolds(r) > 1 ? `(${recMolds(r)} kalıp × ${fmt(partDailyCap(p), 2)})` : fmt(cap, 2)} adet/gün = <b>${n} döküm günü</b>. ` : ''}Aynı parçanın önceki kaydı bitmeden bu kaydın dökümü başlamaz; plandaki kesin tarihler <a href="#plan">Üretim Planı</a>'nda görünür. Tatil ve izinler <a href="#takvim">Çalışma Takvimi</a>'nden ayarlanır.</p>`;
     };
     $('#isler', body).onchange = e => {
       const i = e.target.dataset.on ?? e.target.dataset.p; if (i === undefined) return;
