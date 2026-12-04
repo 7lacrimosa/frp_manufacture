@@ -93,6 +93,13 @@
       <div id="ed-sarf"></div>
     </section>
 
+    <section class="card">
+      <div class="card-head"><h2>Ek üretim adımları</h2><span class="hint">Döküm ve trimlemeden sonra bu parçaya özel yapılan işler: braket yapıştırma, başka parçayla birleştirme / montaj vb. Her üretim kaydına otomatik eklenir ve Üretim Planı'nda personele göre gösterilir. Braket, yapıştırıcı gibi malzemeleri yukarıdaki ek sarf listesine ekleyin.</span></div>
+      <div id="ed-ek"></div>
+      <datalist id="ek-oneri">${EK_IS_ONERI.map(x => `<option>${esc(x)}</option>`).join('')}</datalist>
+      <div id="ek-kontrol"></div>
+    </section>
+
     <section class="card calc-card"><div class="card-head"><h2>Otomatik malzeme hesabı (1 adet)</h2><span class="hint">Yüzey alanı × katman dizilimi → elyaf, reçine ve öngörülen parça ağırlığı</span></div><div id="hesap"></div></section>
 
     <div class="layout-2">
@@ -144,6 +151,30 @@
         { key: 'mal', label: 'Maliyet', type: 'calc', calc: r => money(num(r.miktar) * matPrice(r.malzemeId)) }
       ]
     });
+
+    p.ekIsler ||= [];
+    const trimG = num((S.params.uretimIsleri || []).find(x => x.k === 'trim')?.gecikme);
+    const drawEkCheck = () => {
+      const ch = assemblyCheck(p);
+      $('#ek-kontrol').innerHTML = ch.length ? `<h3>Birleştirilecek parçalar</h3><table class="grid"><thead><tr><th>Parça</th><th class="r">Birim başına</th><th class="r">Gereken</th><th class="r">Üretilen / planlanan</th><th></th></tr></thead><tbody>
+        ${ch.map(c => `<tr><td>${c.comp ? `<a href="#parca/${c.comp.id}">${esc(partLabel(c.comp))}</a>` : '<span class="muted">(silinmiş)</span>'}</td><td class="r">${fmt(num(c.e.bilesenAdet) || 1, 0)}</td><td class="r">${fmt(c.need, 0)}</td><td class="r">${fmt(c.have, 0)}</td><td>${c.ok ? '<span class="pos">✓ yeterli</span>' : `<span class="neg">${fmt(c.need - c.have, 0)} adet eksik</span>`}</td></tr>`).join('')}
+        </tbody></table><p class="hint">Gereken = bu parçanın üretim kayıtlarındaki sağlam adet × birim başına adet. Üretilen / planlanan = birleşen parçanın üretim kayıtlarındaki sağlam adet.</p>` : '';
+    };
+    rowEditor($('#ed-ek'), {
+      rows: p.ekIsler, addLabel: 'Adım ekle', reorder: true, onChange: () => { save(); drawEkCheck(); refresh(); },
+      newRow: () => ({ id: uid(), ad: '', gecikme: trimG + 1, personelId: '', sureAdet: '', bilesenId: '', bilesenAdet: '', renk: EK_RENK, not: '' }),
+      fields: [
+        { key: 'renk', label: 'Renk', type: 'color', w: '50px' },
+        { key: 'ad', label: 'Adım', ph: 'ör. Braket yapıştırma', list: 'ek-oneri' },
+        { key: 'bilesenId', label: 'Birleştirilen parça', type: 'select', rerender: true, options: () => [{ v: '', t: '— yok —' }, ...S.parts.filter(x => x.id !== p.id).map(x => ({ v: x.id, t: partLabel(x) }))] },
+        { key: 'bilesenAdet', label: 'Adet', type: 'number', w: '70px', hide: r => !r.bilesenId, ph: '1' },
+        { key: 'gecikme', label: 'Dökümden sonra (iş günü)', type: 'number', w: '110px' },
+        { key: 'personelId', label: 'Varsayılan personel', type: 'select', options: () => [{ v: '', t: '— atanmadı —' }, ...S.params.personel.map(x => ({ v: x.id, t: x.ad }))] },
+        { key: 'sureAdet', label: 'Süre (saat/adet)', type: 'number', w: '90px' },
+        { key: 'not', label: 'Not' }
+      ]
+    });
+    drawEkCheck();
 
     function drawStack() { $('#stack').innerHTML = stackSvg(p); }
     function drawPlan() {

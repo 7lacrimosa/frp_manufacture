@@ -61,12 +61,17 @@
       <div id="ozet" class="sum-box"></div>
       <label class="full">Not<textarea data-f="not" rows="2"></textarea></label>`;
 
-    // işler: kayıtta yoksa standart işlerin tamamı
-    const L = P.uretimIsleri || [];
-    const tasks = L.map(is => {
-      const x = r.isler ? r.isler.find(y => y.isId === is.id) : null;
-      return { is, on: r.isler ? !!x : true, personelId: is.k === 'dokum' ? (r.personelId || is.personelId || '') : (x ? x.personelId : is.personelId || '') };
-    });
+    // işler: standart işler + parçanın ek adımları; kayıtta kapatılanlar kapalı gelir
+    let tasks = [];
+    const buildTasks = () => {
+      const prev = tasks;
+      tasks = taskDefs(part(r.parcaId)).map(is => {
+        const x = r.isler ? r.isler.find(y => y.isId === is.id) : null, o = prev.find(t => t.is.id === is.id);
+        const on = o ? o.on : r.isler ? (x ? !x.kapali : !!is.ek) : true;
+        return { is, on: is.k === 'dokum' || on, personelId: is.k === 'dokum' ? (r.personelId || is.personelId || '') : o ? o.personelId : (x ? x.personelId : is.personelId || '') };
+      });
+    };
+    buildTasks();
     const fillParts = () => {
       const ps = [...S.parts].sort((a, b) => (projCode(a.projeId) + a.kod).localeCompare(projCode(b.projeId) + b.kod, 'tr'));
       $('#p-sel', body).innerHTML = opts(ps, r.parcaId, { label: p => [p.projeId ? projCode(p.projeId) + ' ·' : '', partLabel(p)].filter(Boolean).join(' ') });
@@ -94,11 +99,12 @@
       const tdays = t => { const g = num(t.is.gecikme); return [...new Set(days.map(d => g ? shiftWork(addDays(d, 1), g - 1, t.personelId) : nextWorkday(d, t.personelId)))].sort(); };
       $('#isler', body).innerHTML = `<table class="grid"><thead><tr><th style="width:30px"></th><th>İş</th><th>Zamanlama</th><th style="width:220px">Personel</th><th>Planlanan günler</th></tr></thead><tbody>
         ${tasks.map((t, i) => { const td = t.on ? tdays(t) : []; return `<tr class="${t.on ? '' : 'row-done'}"><td><input type="checkbox" data-on="${i}" ${t.on ? 'checked' : ''} ${t.is.k === 'dokum' ? 'disabled title="Döküm her kayıtta vardır"' : ''}></td>
-          <td><span class="g-dot" style="background:${t.is.renk || '#0f6e4a'}"></span>${esc(t.is.ad)}${t.is.k === 'dokum' ? ' <span class="badge">operatör</span>' : ''}</td>
+          <td><span class="g-dot" style="background:${t.is.renk || '#0f6e4a'}"></span>${esc(t.is.ad || 'Ek adım')}${t.is.k === 'dokum' ? ' <span class="badge">operatör</span>' : ''}${t.is.ek ? ' <span class="badge">parçaya özel</span>' : ''}${t.is.bilesenId ? `<div class="muted small">+ ${esc(partLabel(part(t.is.bilesenId)))} × ${fmt(num(t.is.bilesenAdet) || 1, 0)}</div>` : ''}</td>
           <td class="muted">${num(t.is.gecikme) ? `dökümden ${fmt(t.is.gecikme, 0)} iş günü sonra` : 'döküm günü'}</td>
           <td><select data-p="${i}" ${t.on ? '' : 'disabled'}>${opts(P.personel, t.personelId, { empty: '— atanmadı —' })}</select></td>
           <td>${td.length ? `${trDate(td[0])}${td.length > 1 ? ' – ' + trDate(td[td.length - 1]) : ''} <span class="muted">(${td.length} gün)</span>` : '<span class="muted">—</span>'}</td></tr>`; }).join('')}
         </tbody></table>
+        ${(() => { const ch = p ? assemblyCheck(p, { extra: r.adet, haric: r.id }) : []; return ch.filter(c => !c.ok).map(c => `<div class="warn">Birleştirme için <b>${esc(partLabel(c.comp))}</b>: ${fmt(c.need, 0)} adet gerekli, üretim kayıtlarında ${fmt(c.have, 0)} adet var (${fmt(c.need - c.have, 0)} eksik).</div>`).join(''); })()}
         <p class="hint">${qty ? `${fmt(qty, 0)} adet ÷ ${recMolds(r) > 1 ? `(${recMolds(r)} kalıp × ${fmt(partDailyCap(p), 2)})` : fmt(cap, 2)} adet/gün = <b>${n} döküm günü</b>. ` : ''}Aynı parçanın önceki kaydı bitmeden bu kaydın dökümü başlamaz; plandaki kesin tarihler <a href="#plan">Üretim Planı</a>'nda görünür. Tatil ve izinler <a href="#takvim">Çalışma Takvimi</a>'nden ayarlanır.</p>`;
     };
     $('#isler', body).onchange = e => {
@@ -113,7 +119,8 @@
       const n = num(r.adet) + num(r.fireAdet);
       r.kullanim.length = 0;
       Object.entries(partPlan(p).usage).forEach(([mid, q]) => r.kullanim.push({ id: uid(), malzemeId: mid, miktar: +(q * n).toFixed(3) }));
-      if (r.sure === '' || r.sure == null || !existing) { if (num(p.sure)) { r.sure = +(num(p.sure) * n).toFixed(2); $('[data-f="sure"]', body).value = r.sure; } }
+      const sa = num(p.sure) + (p.ekIsler || []).reduce((t, e) => t + num(e.sureAdet), 0); // laminasyon + ek adımlar
+      if (r.sure === '' || r.sure == null || !existing) { if (sa) { r.sure = +(sa * n).toFixed(2); $('[data-f="sure"]', body).value = r.sure; } }
       ed.render(); ozet();
     };
     const ozet = () => {
@@ -126,7 +133,7 @@
       wide: true,
       onSave: async () => {
         if (!r.parcaId) { toast('Parça seçin', 'err'); return false; }
-        r.isler = tasks.filter(t => t.on).map(t => ({ isId: t.is.id, personelId: t.personelId }));
+        r.isler = tasks.map(t => ({ isId: t.is.id, personelId: t.personelId, ...(t.on ? {} : { kapali: true }) }));
         r.personelId = tasks.find(t => t.is.k === 'dokum')?.personelId ?? r.personelId;
         if (!r.tarih) { toast('Tarih girin', 'err'); return false; }
         r.kullanim = r.kullanim.filter(x => x.malzemeId);
@@ -136,7 +143,7 @@
       }
     });
     bindForm(body, r, k => {
-      if (k === 'parcaId') { fillMolds(); if (!existing || !r.kullanim.length) fromPlan(); }
+      if (k === 'parcaId') { buildTasks(); fillMolds(); if (!existing || !r.kullanim.length) fromPlan(); }
       if (k === 'adet' || k === 'fireAdet') { if (!existing) fromPlan(); else ed.render(); }
       if (['parcaId', 'adet', 'fireAdet', 'tarih'].includes(k)) drawTasks();
       ozet();

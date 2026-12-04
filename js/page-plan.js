@@ -51,7 +51,7 @@ function ganttHtml(rows, start, days, { legend } = {}) {
     return `<div class="g-row ${r.cls || ''}" style="height:${h}px"><div class="g-lab" style="width:${LAB}px">${r.label}</div><div class="g-tl" style="width:${W}px;background-size:${cw}px 100%">${own}${bars}</div></div>`;
   }).join('');
 
-  const lg = legend || [...PLAN_TURLERI.map(t => ({ c: t.c, t: t.t })), ...(S.params.uretimIsleri || []).map(is => ({ c: isColor(is), t: is.ad }))];
+  const lg = legend || [...PLAN_TURLERI.map(t => ({ c: t.c, t: t.t })), ...(S.params.uretimIsleri || []).map(is => ({ c: isColor(is), t: is.ad })), { c: EK_RENK, t: 'Parçaya özel ek adım' }];
   return `<div class="gantt-wrap"><div class="gantt" style="width:${LAB + W}px">
     <div class="g-head"><div class="g-lab" style="width:${LAB}px"></div><div class="g-tl" style="width:${W}px"><div class="g-mons">${months}</div><div class="g-days">${dayHead}</div></div></div>
     <div class="g-body"><div class="g-bg" style="left:${LAB}px;width:${W}px">${offBg}${todayLine}</div>${body || `<div class="empty">Bu aralıkta planlanmış iş yok</div>`}</div>
@@ -64,8 +64,8 @@ function prodTaskBars(p, sch, { withPart = false } = {}) {
   const out = [];
   sch.forEach(x => x.tasks.forEach(t => dayRuns(t.days).forEach(run => {
     const s = { tur: 'is', bas: run[0], bit: run[run.length - 1], durum: run[run.length - 1] < today() ? 'Tamamlandı' : 'Planlandı' };
-    const tip = `${partLabel(p)} · ${t.is.ad}\n${trDate(s.bas)}${s.bit !== s.bas ? ' – ' + trDate(s.bit) : ''} (${run.length} gün)\nPersonel: ${personName(t.personelId)}\nKayıt: ${trDate(x.r.tarih)} · ${fmt(x.qty, 0)} adet${x.r.lot ? ' · Lot ' + x.r.lot : ''}${num(t.is.gecikme) ? `\nDökümden ${fmt(t.is.gecikme, 0)} iş günü sonra` : ''}`;
-    out.push({ s, t, x, m: mold(x.r.kalipId) || {}, link: '#uretim', icon: '', color: isColor(t.is), tip, label: withPart ? `${p.kod || p.ad} · ${t.is.ad}` : personName(t.personelId) });
+    const tip = `${partLabel(p)} · ${t.is.ad || 'Ek adım'}${t.is.bilesenId ? `\nBirleştirilen: ${partLabel(part(t.is.bilesenId))} × ${fmt(num(t.is.bilesenAdet) || 1, 0)}` : ''}\n${trDate(s.bas)}${s.bit !== s.bas ? ' – ' + trDate(s.bit) : ''} (${run.length} gün)\nPersonel: ${personName(t.personelId)}\nKayıt: ${trDate(x.r.tarih)} · ${fmt(x.qty, 0)} adet${x.r.lot ? ' · Lot ' + x.r.lot : ''}${num(t.is.gecikme) ? `\nDökümden ${fmt(t.is.gecikme, 0)} iş günü sonra` : ''}`;
+    out.push({ s, t, x, m: mold(x.r.kalipId) || {}, link: '#uretim', icon: '', color: isColor(t.is), tip, label: withPart ? `${p.kod || p.ad} · ${t.is.ad || 'Ek adım'}` : personName(t.personelId) });
   })));
   return out;
 }
@@ -82,9 +82,9 @@ function prodRows(p, { onlyOpen = false } = {}) {
     bars: sch.map(x => ({ s: { tur: 'kayit', bas: x.bas, bit: x.bit, durum: x.bit < today() ? 'Tamamlandı' : 'Planlandı' }, m: mold(x.r.kalipId) || {}, link: '#uretim', icon: '▶ ', color: '#33475b', label: `${fmt(x.qty, 0)} adet${x.molds > 1 ? ` · ${x.molds} kalıp` : ''}`, tip: `${partLabel(p)}\n${x.molds > 1 ? `${x.molds} kalıp × ${fmt(cap, 2)} = ${fmt(x.cap, 2)} adet/gün\n` : ''}Kayıt: ${trDate(x.r.tarih)} · ${fmt(x.r.adet, 0)} sağlam${num(x.r.fireAdet) ? ' + ' + fmt(x.r.fireAdet, 0) + ' fire' : ''}\nDöküm: ${trDate(x.bas)} – ${trDate(x.bit)} (${x.n} iş günü)` })).filter(keep)
   };
   const all = prodTaskBars(p, sch);
-  const rows = (S.params.uretimIsleri || []).map(is => {
+  const rows = taskDefs(p).map(is => {
     const bars = all.filter(b => b.t.is.id === is.id).filter(keep);
-    return bars.length ? { cls: 'g-seg g-ptask', label: `<span class="g-dot" style="background:${isColor(is)}"></span>${esc(is.ad)}`, bars } : null;
+    return bars.length ? { cls: 'g-seg g-ptask', label: `<span class="g-dot" style="background:${isColor(is)}"></span>${esc(is.ad || 'Ek adım')}${is.bilesenId ? ` <span class="muted">+ ${esc(part(is.bilesenId)?.kod || '')}</span>` : ''}`, bars } : null;
   }).filter(Boolean);
   return head.bars.length || rows.length ? [head, ...rows] : [];
 }

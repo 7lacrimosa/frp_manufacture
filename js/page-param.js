@@ -326,6 +326,10 @@ async function loadDemo() {
   // KL-301'in açık adımlarını atölye takvimine göre art arda diz (süreler iş günü olarak korunur)
   { let end = '';
     kC.plan.forEach(x => { if (stepDone(x) || x.durum === 'Devam ediyor') { end = stepEnd(x); return; } const g = dayDiff(x.bas, stepEnd(x)) + 1; x.bas = nextWorkday(addDays(end, 1), ''); x.bit = addWorkDays(x.bas, g, ''); end = x.bit; }); }
+  // ek üretim adımları: kaputa braket yapıştırma, kabin tavanına iki sandviç panelin birleştirilmesi
+  pA.ekIsler = [{ id: uid(), ad: 'Braket yapıştırma', gecikme: 2, personelId: pr[2].id, sureAdet: 0.5, bilesenId: '', bilesenAdet: '', renk: EK_RENK, not: '4 adet çelik braket, MMA yapıştırıcı' }];
+  pC.ekIsler = [{ id: uid(), ad: 'Parça birleştirme / montaj', gecikme: 2, personelId: pr[1].id, sureAdet: 1.5, bilesenId: pB.id, bilesenAdet: 2, renk: '#3f51b5', not: 'İç yüzeye 2 sandviç panel' }];
+  await savePart(pA); await savePart(pC);
   for (const m of [kA, kB, kC]) { migrateMold(m); S.molds.push(m); await saveMold(m); }
   // standart üretim işlerinin varsayılan personeli ve örnek takvim istisnaları
   const ui = k => P.uretimIsleri.find(x => x.k === k);
