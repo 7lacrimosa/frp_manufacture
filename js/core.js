@@ -80,10 +80,10 @@ const DB = (() => {
   const STORES = ['params', 'projects', 'parts', 'molds', 'productions', 'files', 'stock'];
   function open() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('frp_takip', 3);
+      const r = indexedDB.open('frp_takip', 4);
       r.onupgradeneeded = () => {
         const d = r.result;
-        STORES.forEach(s => { if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, { keyPath: 'id' }); });
+        [...STORES, 'meta'].forEach(s => { if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, { keyPath: 'id' }); });
       };
       r.onsuccess = () => { db = r.result; res(); };
       r.onerror = () => rej(r.error);
@@ -98,16 +98,52 @@ const DB = (() => {
       t.onabort = () => rej(t.error);
     });
   }
-  return {
+  /** Her yazma işleminden sonra api.onWrite(store, işlem, değer) çağrılır (veri klasörüne kaydetmek için) */
+  const after = (s, op, x) => r => { try { api.onWrite && api.onWrite(s, op, x); } catch (e) { console.error(e); } return r; };
+  const api = {
     open,
     getAll: s => tx(s, 'readonly', st => st.getAll()),
     get: (s, id) => tx(s, 'readonly', st => st.get(id)),
-    put: (s, o) => tx(s, 'readwrite', st => st.put(o)),
-    del: (s, id) => tx(s, 'readwrite', st => st.delete(id)),
-    clear: s => tx(s, 'readwrite', st => st.clear()),
+    put: (s, o) => tx(s, 'readwrite', st => st.put(o)).then(after(s, 'put', o)),
+    del: (s, id) => tx(s, 'readwrite', st => st.delete(id)).then(after(s, 'del', id)),
+    clear: s => tx(s, 'readwrite', st => st.clear()).then(after(s, 'clear')),
+    /** Program ayarları (veri klasörü bağlantısı vb.); yedeğe girmez, "Tüm veriyi sil" ile silinmez */
+    getMeta: id => tx('meta', 'readonly', st => st.get(id)),
+    putMeta: o => tx('meta', 'readwrite', st => st.put(o)),
+    onWrite: null,
     STORES
   };
+  return api;
 })();
+
+/** Tüm veriyi yedek / veri dosyası biçiminde döndürür. withFiles: STP dosyaları base64 olarak eklenir */
+async function exportData(withFiles = false) {
+  const data = {
+    app: 'frp-takip', surum: 2, tarih: new Date().toISOString(),
+    params: await DB.get('params', 'main'), projects: await DB.getAll('projects'), parts: await DB.getAll('parts'),
+    molds: await DB.getAll('molds'), prods: await DB.getAll('productions'), stock: await DB.getAll('stock'), files: []
+  };
+  if (withFiles) data.files = (await DB.getAll('files')).map(f => ({ ...f, data: abToB64(f.data) }));
+  return data;
+}
+/** Mevcut verinin yerine data'yı yazar. files: { id, name, size, data: ArrayBuffer } listesi (verilmezse data.files base64'ten çözülür) */
+async function importData(data, files) {
+  if (!data || data.app !== 'frp-takip') throw new Error('Bu dosya FRP Takip verisi değil');
+  for (const s of DB.STORES) await DB.clear(s);
+  if (data.params) await DB.put('params', data.params);
+  for (const p of data.projects || []) await DB.put('projects', p);
+  for (const p of data.parts || []) await DB.put('parts', p);
+  for (const m of data.molds || []) await DB.put('molds', m);
+  for (const p of data.prods || []) await DB.put('productions', p);
+  for (const x of data.stock || []) await DB.put('stock', x);
+  for (const f of files || (data.files || []).map(f => ({ ...f, data: b64ToAb(f.data) }))) await DB.put('files', f);
+}
+function abToB64(ab) {
+  const u = new Uint8Array(ab); let s = '';
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function b64ToAb(b) { const s = atob(b); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; }
 
 /* ---------- Durum ---------- */
 const S = { params: null, projects: [], parts: [], molds: [], prods: [], stock: [], ui: {} };

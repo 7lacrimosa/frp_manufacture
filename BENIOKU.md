@@ -36,5 +36,10 @@ Her fiyat ve saat ücreti kendi para biriminde (TRY, EUR, USD…) girilir. Kurla
 Tüm tutarlar sol menüdeki (veya rapordaki) **gösterim para birimine** çevrilerek gösterilir. Hesaplar her zaman güncel girilen kurla yapılır.
 
 ## Veriler
-Veriler bu bilgisayardaki tarayıcı veritabanında saklanır (başka tarayıcıda görünmez).
-Parametreler → Veri / Yedek bölümünden düzenli **yedek alın**.
+Veriler seçtiğiniz bir **veri klasöründe JSON dosyası** olarak tutulur (Chrome veya Edge gerekir). İlk açılışta sol menüdeki **📁 Veri klasörü seç** ile klasörü seçin; ayarlar Parametreler → Veri / Yedek'tedir.
+- `frp-veri.json` – parametreler, projeler, parçalar, kalıplar, üretim kayıtları ve stok. Her değişiklikten sonra otomatik kaydedilir; biçimi yedek dosyasıyla aynıdır.
+- `stp/` – parçaların STP dosyaları (`<parça kimliği>.stp`).
+- `yedek/` – her günün ilk kaydından önceki hâli (son 30 gün); "Tüm veriyi sil", yedekten geri yükleme veya klasör değiştirme öncesi ayrıca kopya alınır.
+
+Tarayıcı veritabanı çalışma kopyası olarak kalır. Tarayıcı klasör iznini hatırlamazsa açılışta sol menüdeki **Bağlan** düğmesine bir kez tıklayın; bağlı değilken yapılan değişiklikler bağlanınca dosyaya yazılır. Dosya program kapalıyken değiştirilirse (ör. eski bir yedekle değiştirilirse) açılışta dosyadaki veri yüklenir; programda da kaydedilmemiş değişiklik varsa hangisinin kullanılacağı sorulur.
+Klasörü OneDrive / Google Drive içinde seçerseniz veriler buluta da yedeklenir.

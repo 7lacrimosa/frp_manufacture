@@ -27,6 +27,7 @@
     <a href="#rapor" data-nav="rapor"><span>📊</span>Raporlar</a>
     <a href="#projeler" data-nav="projeler"><span>📁</span>Projeler</a>
     <a href="#plan" data-nav="plan"><span>📅</span>Üretim Planı</a>
+    <a href="#takvim" data-nav="takvim"><span>📆</span>Çalışma Takvimi</a>
     <a href="#uretim" data-nav="uretim"><span>🏭</span>Üretim Kayıtları</a>
     <a href="#stok" data-nav="stok"><span>📦</span>Malzeme ve Stok<b class="nav-badge" id="stok-badge"></b></a>
     <a href="#parcalar" data-nav="parcalar"><span>🧩</span>Parçalar</a>
@@ -38,13 +39,14 @@
     <select id="cur-sel"></select>
     <div id="cur-rate" class="cur-rate"></div>
   </div>
-  <div class="side-foot">Veriler bu bilgisayarda (tarayıcı veritabanı) saklanır. Düzenli yedek alın.</div>
+  <div class="side-foot" id="veri-durum"></div>
 </aside>
 <main id="main"></main>
 <div id="modal-root"></div>
 <div id="toast"></div>
 
 <script src="js/core.js"></script>
+<script src="js/datafile.js"></script>
 <script src="js/stp.js"></script>
 <script src="js/page-rapor.js"></script>
 <script src="js/page-proje.js"></script>

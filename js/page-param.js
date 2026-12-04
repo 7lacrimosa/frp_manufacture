@@ -80,6 +80,9 @@
       <div class="stat"><b>${S.molds.length}</b><span>Kalıp</span></div>
       <div class="stat"><b>${S.prods.length}</b><span>Üretim kaydı</span></div>
     </div>
+    <h3>Veri klasörü</h3>
+    <div id="vk"></div>
+    <h3 style="margin-top:16px">Yedek</h3>
     <div class="btn-row">
       <button class="btn primary" id="b-yedek">⬇ Yedek al (JSON)</button>
       <label class="btn"><input type="file" id="f-yedek" accept=".json" hidden>⬆ Yedekten geri yükle</label>
@@ -87,7 +90,7 @@
       <button class="btn danger" id="b-sil">Tüm veriyi sil</button>
     </div>
     <label class="chk"><input type="checkbox" id="c-stp" checked> Yedeğe STP dosyalarını da ekle (dosya boyutu büyür)</label>
-    <p class="hint">Veriler bu tarayıcının yerel veritabanında tutulur. Başka bilgisayara taşımak veya güvenceye almak için düzenli yedek alın. Geri yükleme mevcut verinin yerine geçer.</p>
+    <p class="hint">Yedek dosyası tek parçadır; başka bilgisayara taşımak için kullanılabilir. Geri yükleme mevcut verinin yerine geçer.</p>
   </section>`;
 
   // sekmeler
@@ -178,14 +181,30 @@
     fields: [{ key: 'ad', label: 'Ad' }, { key: 'recineOrani', label: 'Reçine/elyaf', type: 'number', ph: 'elyafa göre', w: '110px' }]
   });
 
+  // veri klasörü
+  const drawVk = () => {
+    const v = DataDir.status();
+    $('#vk').innerHTML = `<p class="hint">Tüm veriler seçilen klasörde <b>frp-veri.json</b> dosyasında tutulur ve her değişiklikten sonra otomatik kaydedilir. STP dosyaları <b>stp</b>, günlük yedekler (son 30 gün) <b>yedek</b> alt klasörüne yazılır. Klasörü OneDrive / Google Drive içinde seçerseniz veriler buluta da yedeklenir.</p>
+      <p>${v.state === 'unsupported' ? '<span class="neg">Bu tarayıcı klasöre kaydetmeyi desteklemiyor; Chrome veya Edge kullanın.</span>'
+        : v.connected ? `<span class="pos">✔ Bağlı: <b>${esc(v.name)}</b></span>` : v.name ? `🔒 <b>${esc(v.name)}</b> seçili, bağlı değil` : '<span class="neg">Veri klasörü seçilmedi: veriler yalnızca tarayıcıda.</span>'}</p>
+      <div class="btn-row">
+        <button class="btn ${v.name ? '' : 'primary'}" data-v="choose">📁 ${v.name ? 'Klasörü değiştir' : 'Veri klasörü seç'}</button>
+        ${v.name && !v.connected && v.state !== 'unsupported' ? '<button class="btn primary" data-v="unlock">Bağlan</button>' : ''}
+        ${v.connected ? '<button class="btn" data-v="save">💾 Şimdi kaydet</button>' : ''}
+        ${v.name ? '<button class="btn ghost" data-v="disconnect">Bağlantıyı kaldır</button>' : ''}
+      </div>`;
+  };
+  drawVk();
+  $('#vk').onclick = async e => {
+    const b = e.target.closest('[data-v]'); if (!b) return;
+    if (b.dataset.v === 'disconnect' && !(await confirmBox('Veriler artık klasöre kaydedilmeyecek, yalnızca tarayıcıda kalacak. Klasördeki dosyalar silinmez. Devam edilsin mi?'))) return;
+    await DataDir[b.dataset.v]();
+    if (location.hash.startsWith('#parametreler')) drawVk();
+  };
+
   // yedek
   $('#b-yedek').onclick = async () => {
-    const data = { app: 'frp-takip', surum: 2, tarih: new Date().toISOString(), params: S.params, projects: S.projects, parts: S.parts, molds: S.molds, prods: S.prods, stock: S.stock || [], files: [] };
-    if ($('#c-stp').checked) {
-      const files = await DB.getAll('files');
-      data.files = files.map(f => ({ ...f, data: abToB64(f.data) }));
-    }
-    download(`frp-takip-yedek-${today()}.json`, JSON.stringify(data), 'application/json');
+    download(`frp-takip-yedek-${today()}.json`, JSON.stringify(await exportData($('#c-stp').checked)), 'application/json');
     toast('Yedek dosyası indirildi');
   };
   $('#f-yedek').onchange = async e => {
@@ -194,14 +213,7 @@
       const data = JSON.parse(await file.text());
       if (data.app !== 'frp-takip') throw new Error('Bu dosya FRP Takip yedeği değil');
       if (!(await confirmBox('Mevcut tüm veriler silinip yedekteki veriler yüklenecek. Devam edilsin mi?'))) return;
-      for (const s of DB.STORES) await DB.clear(s);
-      await DB.put('params', data.params);
-      for (const p of data.projects || []) await DB.put('projects', p);
-      for (const p of data.parts || []) await DB.put('parts', p);
-      for (const m of data.molds || []) await DB.put('molds', m);
-      for (const p of data.prods || []) await DB.put('productions', p);
-      for (const x of data.stock || []) await DB.put('stock', x);
-      for (const f of data.files || []) await DB.put('files', { ...f, data: b64ToAb(f.data) });
+      await importData(data);
       await loadState(); toast('Yedek geri yüklendi', 'ok'); route();
     } catch (err) { toast('Geri yükleme başarısız: ' + err.message, 'err'); }
   };
@@ -216,12 +228,6 @@
   };
 };
 
-function abToB64(ab) {
-  const u = new Uint8Array(ab); let s = '';
-  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-function b64ToAb(b) { const s = atob(b); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; }
 
 /** Deneme amaçlı örnek veri (fiyatlar örnektir) */
 async function loadDemo() {

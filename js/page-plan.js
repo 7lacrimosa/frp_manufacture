@@ -547,7 +547,7 @@ function planSection(el, m, onChange) {
     const P = S.params;
     P.takvim ||= {};
     const f = S.ui.takvim ||= { kim: '', ay: today().slice(0, 7) + '-01' };
-    el.innerHTML = `<a class="back" href="#plan">← Üretim Planı</a>` + pageHead('Çalışma Takvimi', 'Atölyenin ve her personelin çalışacağı günler. Plan ve üretim süreleri bu günlere göre hesaplanır.') + `
+    el.innerHTML = pageHead('Çalışma Takvimi', 'Atölyenin ve her personelin çalışacağı günler. Plan ve üretim süreleri bu günlere göre hesaplanır.') + `
       <section class="card">
         <h2>Haftalık çalışma günleri</h2>
         <div class="btn-row" id="hafta">${GUNLER.map(g => `<label class="chk day-chk"><input type="checkbox" value="${g.v}" ${workWeek().includes(g.v) ? 'checked' : ''}> ${g.t}</label>`).join('')}</div>
